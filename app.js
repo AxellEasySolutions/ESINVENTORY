@@ -2551,19 +2551,66 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     receiptUrl = '';
   }
 
-  function deliveryReceipt(params, data, owner) {
-    const asset = data.inventory.find(item => item.tool === params.p_tool);
-    return {
-      date: assignmentDate.format(new Date()),
-      site: jobSite.value.trim(),
-      person: params.p_person,
-      sender: owner.nombre || owner.email,
-      tool: params.p_tool,
-      quantity: String(params.p_quantity),
-      condition: deliveryCondition.value.trim(),
-      code: asset?.code || '',
-      operation: params.p_operation
+  const viewer = document.getElementById('tool-document-viewer');
+  const documentBody = viewer.querySelector('article');
+  const notice = viewer.querySelector('[role=status]');
+  const choices = viewer.querySelector('select');
+  const download = viewer.querySelector('[data-download]');
+  let selection = null;
+  let viewerRequest = 0;
+  function resetViewer() {
+    viewerRequest++;
+    selection = null;
+    documentBody.hidden = download.hidden = choices.hidden = true;
+    choices.onchange = null;
+    choices.replaceChildren();
+    documentBody.querySelectorAll('[data-field]').forEach(cell => cell.textContent = '');
+    notice.textContent = '';
+  }
+  viewer.addEventListener('close', resetViewer);
+  viewer.querySelector('[data-close]').onclick = () => viewer.close();
+  download.onclick = () => { if (selection) showDeliveryReceipt(selection, usuarioActual); };
+
+  function formatReceipt(record) {
+    return {...record, date: assignmentDate.format(new Date(record.at)), quantity: String(record.quantity)};
+  }
+
+  function documentationButton(item) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'tool-view-doc';
+    button.textContent = 'View documentation';
+    button.setAttribute('aria-label', 'View documentation for ' + item.tool + ' assigned to ' + item.person);
+    button.onclick = async () => {
+      resetViewer();
+      const serial = viewerRequest;
+      viewer.showModal();
+      notice.textContent = 'Loading delivery documentation…';
+      try {
+        const {data, error} = await _supabase.rpc('active_tool_documents', {
+          p_email: usuarioActual.email, p_password: usuarioActual.password, p_tool: item.tool, p_person: item.person
+        });
+        if (!viewer.open || serial !== viewerRequest) return;
+        if (error) throw error;
+        if (!data.length) { notice.textContent = 'This assignment is no longer active.'; return; }
+        const docs = data.map(formatReceipt);
+        choices.replaceChildren(...docs.map((doc, i) => new Option(doc.date + ' · ' + doc.quantity + ' unit(s)', i)));
+        choices.hidden = docs.length < 2;
+        choices.onchange = () => {
+          selection = docs[choices.selectedIndex];
+          for (const cell of documentBody.querySelectorAll('[data-field]')) {
+            cell.textContent = selection[cell.dataset.field] || '';
+          }
+          notice.textContent = selection.legacy ? 'Historical assignment. Fields without a recorded value are blank.' : '';
+          documentBody.hidden = download.hidden = false;
+        };
+        choices.onchange();
+      } catch (error) {
+        if (viewer.open && serial === viewerRequest) notice.textContent = error.code === 'PGRST202'
+          ? 'Run tool_documentation.sql in Supabase to enable documentation.' : 'Could not load the document. Close and try again.';
+      }
     };
+    return button;
   }
 
   async function showDeliveryReceipt(receipt, owner) {
@@ -2784,7 +2831,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       return row;
     });
     fillTable('tools-inventory', inventoryRows, 'No tools recorded yet.', 5 + Number(canDelete) + Number(canPrice));
-    fillTable('tools-held', data.assignments.map(i => [i.person, i.tool, i.quantity, assignmentTimes(i), returnForm(i)]), 'All tools are in the shop.', 5);
+    fillTable('tools-held', data.assignments.map(i => [i.person, i.tool, i.quantity, assignmentTimes(i), returnForm(i), documentationButton(i)]), 'All tools are in the shop.', 6);
   }
 
   async function request(params, successMessage, form, rpcName = 'tool_assets') {
@@ -2799,7 +2846,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       });
       if (owner !== usuarioActual) return;
       if (error) throw error;
-      const receipt = params.p_action === 'assign' ? deliveryReceipt(params, data, owner) : null;
+      const receipt = params.p_action === 'assign' ? formatReceipt(data.receipt) : null;
       if (params.p_operation) pending = null;
       if (form) form.reset();
       render(data);
@@ -2808,7 +2855,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (receipt) await showDeliveryReceipt(receipt, owner);
     } catch (error) {
       if (owner !== usuarioActual) return;
-      status.textContent = error.code === 'PGRST202'
+      status.textContent = error.code === 'PGRST202' && rpcName === 'assign_tool_with_document'
+        ? 'Run tool_documentation.sql in Supabase before assigning tools.'
+        : error.code === 'PGRST202'
         ? 'Tool inventory setup is required. Run herramientas.sql in Supabase, then refresh.'
         : (error.message || 'Could not reach the inventory database.');
       if (!successMessage) ready = false;
@@ -2828,7 +2877,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (pending?.signature !== signature) pending = {signature, id: crypto.randomUUID()};
     const messages = {receive: 'Tools added to shop.', assign: 'Tools assigned.', return: 'Tools returned to shop.'};
     return request({p_action: action, p_tool: tool, p_person: person, p_quantity: quantity,
-      p_operation: pending.id}, messages[action], form);
+      p_operation: pending.id, ...(action === 'assign' ? {p_site: jobSite.value.trim(), p_condition: deliveryCondition.value.trim()} : {})},
+      messages[action], form, action === 'assign' ? 'assign_tool_with_document' : 'tool_assets');
   }
 
   receive.onsubmit = event => {
@@ -2846,6 +2896,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   function clear() {
     busy = ready = false;
     pending = null;
+    if (viewer.open) viewer.close();
+    resetViewer();
     clearDeliveryReceipt();
     render({inventory: [], assignments: []});
     status.textContent = '';
@@ -2903,4 +2955,5 @@ document.addEventListener('click', async event => {
     buttons.forEach(control => { control.disabled = false; });
   }
 });
+
 
