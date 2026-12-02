@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Easy Solutions - Inventory Management</title>
-  <link rel="stylesheet" href="styles.css?v=crm-sidebar-compact-3">
+  <link rel="stylesheet" href="styles.css?v=inventory-reports-charts-2">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
 <style>
@@ -93,7 +93,6 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
 
   <header class="topbar">
     <div class="crm-brand">
-      <button type="button" class="menu-toggle" aria-label="Toggle navigation" aria-controls="inventory-sidebar" aria-expanded="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       <img class="crm-logo" src="ES Homes (Horizontal).png" alt="Easy Solutions">
       <h1>Inventory</h1>
     </div>
@@ -1230,7 +1229,50 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
         </div>
       </section>
 
-      <section id="tab-reportes" class="tab-content"><div class="data-section"><h3>Reports</h3><div class="data-section-body"><p>Module under development.</p></div></div></section>
+      <section id="tab-reportes" class="tab-content" data-role="ADMIN">
+        <div class="data-section report-panel">
+          <h3>Reports</h3>
+          <div class="data-section-body">
+            <form id="report-filters" class="report-controls">
+              <label>Report
+                <select name="view">
+                  <option value="activity">All inventory movements</option>
+                  <option value="materials">Material movements</option>
+                  <option value="tools">Tool movements</option>
+                  <option value="requests">Material requests &amp; allocations</option>
+                  <option value="stock">Current material stock &amp; physical count</option>
+                  <option value="tool-stock">Current tool assets</option>
+                  <option value="counts">Physical count history</option>
+                </select>
+              </label>
+              <label data-period>From<input name="from" type="date" required></label>
+              <label data-period>Through<input name="to" type="date" required></label>
+              <button class="btn-primary" type="submit">Run report</button>
+            </form>
+            <p class="report-note" id="report-note"></p>
+            <div class="report-controls report-actions">
+              <label>Search results<input id="report-search" type="search" placeholder="Material, tool, job site…"></label>
+              <label id="report-kind-label" hidden>Movement<select id="report-kind"></select></label>
+              <button class="section-refresh" id="report-export" type="button" disabled>Export CSV</button>
+              <button class="btn-primary" id="report-save-count" type="button" hidden>Save physical count</button>
+            </div>
+            <p id="report-status" class="report-note" role="status" aria-live="polite"></p>
+            <div id="report-summary" class="report-summary"></div>
+            <div id="report-charts" class="report-charts" aria-label="Report charts"></div>
+            <div class="report-table-wrap">
+              <table class="report-table" aria-label="Inventory report results">
+                <thead id="report-head"></thead>
+                <tbody id="report-body"></tbody>
+              </table>
+            </div>
+            <div id="report-pages" class="report-controls report-pages" hidden>
+              <button type="button" class="section-refresh" id="report-prev">Previous</button>
+              <span id="report-page-label"></span>
+              <button type="button" class="section-refresh" id="report-next">Next</button>
+            </div>
+          </div>
+        </div>
+      </section>
 
     </main>
   </div>
@@ -1315,31 +1357,27 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
 <script>
 (() => {
   const sidebar = document.getElementById('inventory-sidebar');
-  const toggle = document.querySelector('.menu-toggle');
+  const toggle = sidebar.querySelector('.rail-collapse');
   const narrow = window.matchMedia('(max-width: 768px)');
-  const collapse = sidebar.querySelector('.rail-collapse');
   let desktopExpanded = true;
   function setExpanded(expanded) {
     if (!narrow.matches) desktopExpanded = expanded;
-    sidebar.hidden = narrow.matches && !expanded;
+    sidebar.classList.toggle('mobile-collapsed', narrow.matches && !expanded);
     sidebar.classList.toggle('compact', !narrow.matches && !expanded);
     const label = expanded ? 'Collapse navigation' : 'Expand navigation';
-    for (const control of [toggle, collapse]) {
-      control.setAttribute('aria-expanded', String(expanded));
-      control.setAttribute('aria-label', label);
-      control.title = label;
-    }
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+    toggle.querySelector('span').textContent = expanded ? 'Collapse' : 'Expand';
   }
   function toggleNavigation() {
     setExpanded(toggle.getAttribute('aria-expanded') === 'false');
-    if (sidebar.hidden) toggle.focus();
   }
   function applyViewport() {
     setExpanded(!narrow.matches && desktopExpanded);
   }
   applyViewport();
   narrow.addEventListener('change', applyViewport);
-  collapse.addEventListener('click', toggleNavigation);
   toggle.addEventListener('click', toggleNavigation);
   sidebar.addEventListener('click', event => {
     if (narrow.matches && event.target.closest('.nav-btn')) {
@@ -1349,9 +1387,12 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
   });
 })();
 </script>
-<script src="app.js?v=tool-document-viewer-1"></script>
+<script src="app.js?v=inventory-reports-charts-2"></script>
 </body>
 </html>
+
+
+
 
 
 
