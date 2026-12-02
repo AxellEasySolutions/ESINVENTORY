@@ -146,6 +146,7 @@ function cerrarSesion() {
   localStorage.removeItem('sesion_usuario');
   usuarioActual = null;
   toolAssets.clear();
+  inventoryReports.clear();
   document.body.classList.remove('accounting-access');
   comprasContabilidad = [];
   document.getElementById('purchases-table-body').replaceChildren();
@@ -2476,6 +2477,7 @@ async function renderizarMovimientos(movimientos) {
 }
 
 function switchTab(tabId) {
+  if (tabId === 'reportes' && !inventoryReports.canOpen()) return;
   document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   
@@ -2483,6 +2485,7 @@ function switchTab(tabId) {
   if (targetTab) targetTab.classList.add('active');
 
   if (tabId === 'tools') toolAssets.refresh();
+  if (tabId === 'reportes') inventoryReports.open();
   if (window.event?.currentTarget?.classList) window.event.currentTarget.classList.add('active');
 }
 
@@ -2957,5 +2960,501 @@ document.addEventListener('click', async event => {
 });
 
 
+
+
+
+// Reports use the same inventory project and administrator roles as the main app.
+const inventoryReports = (() => {
+  const get = id => document.getElementById('report-' + id);
+  const form = get('filters');
+  const search = get('search');
+  const kind = get('kind');
+  const status = get('status');
+  const save = get('save-count');
+  const download = get('export');
+  const pageSize = 50;
+  const zone = 'America/Chicago';
+  const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const dateFormat = new Intl.DateTimeFormat('en-US', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
+  const dateKey = date => {
+    const parts = Object.fromEntries(dayFormat.formatToParts(date).map(({type, value}) => [type, value]));
+    return [parts.year, parts.month, parts.day].join('-');
+  };
+  const today = () => dateKey(new Date());
+  const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
+  const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+  const stockColumns = [['code', 'Code'], ['item', 'Material'], ['category', 'Category'], ['unit', 'Unit'],
+    ['quantity', 'System stock'], ['minimum', 'Minimum'], ['value', 'Stock value (USD)'],
+    ['counted', 'Physical count'], ['variance', 'Difference']];
+  const countColumns = [['date', 'Verified on'], ...stockColumns.filter(([key]) => !['minimum', 'value'].includes(key)),
+    ['actor', 'Verified by'], ['reference', 'Count ID']];
+  const toolColumns = [['code', 'Code'], ['item', 'Tool'], ['quantity', 'Total units'],
+    ['available', 'In shop'], ['assigned', 'Assigned']];
+  const activityColumns = [['date', 'Date (Central)'], ['kind', 'Movement'], ['code', 'Code'], ['item', 'Item'],
+    ['quantity', 'Quantity'], ['unit', 'Unit'], ['site', 'Job site'], ['person', 'Person'],
+    ['actor', 'Recorded by'], ['reference', 'Reference'], ['note', 'Details']];
+  const countInputs = new Map();
+  let result = null;
+  let page = 0;
+  let busy = false;
+  let operation = null;
+
+  function canOpen() {
+    return ['ADMIN', 'SUPERADMIN'].includes(usuarioActual?.rol);
+  }
+
+  function setBusy(value) {
+    busy = value;
+    for (const control of form.elements) {
+      if (control.closest('[data-period]')?.hidden) continue;
+      control.disabled = value;
+    }
+    save.disabled = value || !countInputs.size;
+    download.disabled = value || !result || !filtered().length;
+    get('body').querySelectorAll('input').forEach(input => { input.disabled = value; });
+  }
+
+  function filtered() {
+    const term = search.value.trim().toLowerCase();
+    return (result?.rows || []).filter(row =>
+      (!kind.value || kind.value === row.kind) &&
+      (!term || [row.code, row.item, row.category, row.site, row.person, row.kind, row.reference, row.note, row.actor]
+        .some(value => String(value ?? '').toLowerCase().includes(term))));
+  }
+
+  function columns() {
+    if (result.view === 'stock') return stockColumns;
+    if (result.view === 'tool-stock') return toolColumns;
+    if (result.view === 'counts') return countColumns;
+    return activityColumns;
+  }
+
+  function display(key, value) {
+    if (value == null || value === '') return '—';
+    if (key === 'date') return dateFormat.format(new Date(value));
+    if (key === 'value') return currency.format(value);
+    if (typeof value === 'number') return number.format(value);
+    return value;
+  }
+
+  function updateDifference(cell, row, input) {
+    const difference = input?.value && input.validity.valid ? input.valueAsNumber - row.quantity : null;
+    cell.textContent = display('variance', difference);
+    cell.classList.toggle('report-variance', difference !== null && Math.abs(difference) >= 0.0005);
+  }
+
+  function chartGroups(rows, labelFor, valueFor = () => 1) {
+    const values = new Map();
+    for (const row of rows) {
+      const label = labelFor(row);
+      values.set(label, (values.get(label) || 0) + valueFor(row));
+    }
+    return [...values];
+  }
+
+  function chartCard(title, caption) {
+    const card = document.createElement('figure');
+    card.className = 'report-chart';
+    const heading = document.createElement('h4');
+    heading.textContent = title;
+    const note = document.createElement('figcaption');
+    note.textContent = caption;
+    card.append(heading, note);
+    get('charts').append(card);
+    return card;
+  }
+
+  function donut(title, caption, groups) {
+    const card = chartCard(title, caption);
+    const points = groups.filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]);
+    const total = points.reduce((sum, [, value]) => sum + value, 0);
+    if (!total) {
+      card.append('No data for these filters.');
+      return;
+    }
+    const colors = ['#097782', '#365bb0', '#a54821', '#68509f', '#22804d', '#9d3561', '#526580', '#837018'];
+    const layout = document.createElement('div');
+    layout.className = 'report-donut-layout';
+    const ring = document.createElement('div');
+    ring.className = 'report-donut';
+    ring.setAttribute('aria-hidden', 'true');
+    const center = document.createElement('div');
+    const amount = document.createElement('strong');
+    amount.textContent = number.format(total);
+    const unit = document.createElement('span');
+    unit.textContent = caption;
+    center.append(amount, unit);
+    ring.append(center);
+    const legend = document.createElement('ul');
+    legend.className = 'report-chart-legend';
+    const stops = [];
+    let cumulative = 0;
+    points.forEach(([label, value], index) => {
+      const color = colors[index % colors.length];
+      const start = cumulative / total * 100;
+      cumulative += value;
+      stops.push(color + ' ' + start + '% ' + (cumulative / total * 100) + '%');
+      const item = document.createElement('li');
+      const swatch = document.createElement('span');
+      swatch.className = 'report-chart-swatch';
+      swatch.style.backgroundColor = color;
+      const name = document.createElement('span');
+      name.textContent = label;
+      const count = document.createElement('strong');
+      count.textContent = number.format(value) + ' · ' + (value / total).toLocaleString('en-US', {
+        style: 'percent', maximumFractionDigits: 1
+      });
+      item.append(swatch, name, count);
+      legend.append(item);
+    });
+    ring.style.backgroundImage = 'conic-gradient(' + stops.join(',') + ')';
+    layout.append(ring, legend);
+    card.append(layout);
+  }
+
+  function bars(title, caption, points) {
+    const card = chartCard(title, caption);
+    const max = points.reduce((largest, [, value]) => Math.max(largest, value), 0);
+    if (!max) {
+      card.append('No data for these filters.');
+      return;
+    }
+    const list = document.createElement('ul');
+    list.className = 'report-chart-bars';
+    for (const [label, value] of points) {
+      const row = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = label;
+      const amount = document.createElement('strong');
+      amount.textContent = number.format(value);
+      const track = document.createElement('div');
+      track.className = 'report-chart-track';
+      track.setAttribute('aria-hidden', 'true');
+      const fill = document.createElement('span');
+      fill.style.width = (value / max * 100) + '%';
+      track.append(fill);
+      row.append(name, amount, track);
+      list.append(row);
+    }
+    card.append(list);
+  }
+
+  function reportTimeline(rows) {
+    const start = Date.parse(result.from + 'T00:00:00Z');
+    const end = Date.parse(result.to + 'T00:00:00Z');
+    const dayMs = 86400000;
+    const span = Math.round((end - start) / dayMs) + 1;
+    const bucketSize = Math.max(1, Math.ceil(span / 10));
+    const bucketCount = Math.ceil(span / bucketSize);
+    const counts = Array(bucketCount).fill(0);
+    for (const row of rows) {
+      const date = row.date ? new Date(row.date) : null;
+      if (!date || !Number.isFinite(date.valueOf())) continue;
+      const dayIndex = Math.round((Date.parse(dateKey(date) + 'T00:00:00Z') - start) / dayMs);
+      if (dayIndex >= 0 && dayIndex < span) counts[Math.floor(dayIndex / bucketSize)]++;
+    }
+    const label = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    return counts.map((count, index) => {
+      const first = start + index * bucketSize * dayMs;
+      const last = Math.min(end, first + (bucketSize - 1) * dayMs);
+      return [first === last ? label.format(first) : label.formatRange(first, last), count];
+    });
+  }
+
+  function renderCharts(rows) {
+    get('charts').replaceChildren();
+    if (!result || !rows.length) return;
+    const leaders = groups => groups.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8);
+    if (result.view === 'stock') {
+      const state = row => {
+        if (row.quantity <= 0) return 'Out of stock';
+        if (row.minimum != null && row.quantity <= row.minimum) return 'Low stock';
+        if (row.minimum == null) return 'In stock · no minimum';
+        return 'In stock';
+      };
+      donut('Material stock status', 'Material types', chartGroups(rows, state));
+      bars('Stock alerts by category', 'Up to 8 categories · material types at zero or below minimum',
+        leaders(chartGroups(rows.filter(row => ['Out of stock', 'Low stock'].includes(state(row))),
+          row => row.category || 'Uncategorized')));
+      const draft = rows.filter(row => countInputs.has(row.id) && Number.isFinite(Number(countInputs.get(row.id))));
+      if (draft.length) donut('Physical count in progress', 'Counted materials', chartGroups(draft, row =>
+        Math.abs(Number(countInputs.get(row.id)) - row.quantity) < 0.0005 ? 'Matches system stock' : 'Has a difference'));
+      return;
+    }
+    if (result.view === 'tool-stock') {
+      const units = key => rows.reduce((sum, row) => sum + Number(row[key] || 0), 0);
+      donut('Tool availability', 'Tool units', [['In shop', units('available')], ['Assigned', units('assigned')]]);
+      bars('Most assigned tools', 'Up to 8 tool types · assigned units',
+        leaders(chartGroups(rows, row => row.item || 'Unnamed tool', row => Number(row.assigned || 0))));
+      return;
+    }
+    if (result.view === 'counts') {
+      donut('Physical count results', 'Verified lines', chartGroups(rows, row => {
+        const difference = Number(row.variance);
+        if (Math.abs(difference) < 0.0005) return 'Matches system stock';
+        return difference < 0 ? 'Shortage' : 'Overage';
+      }));
+      bars('Differences by category', 'Up to 8 categories · lines with a discrepancy',
+        leaders(chartGroups(rows.filter(row => Math.abs(Number(row.variance)) >= 0.0005),
+          row => row.category || 'Uncategorized')));
+      bars('Verification activity', 'Verified lines by date · Central Time', reportTimeline(rows));
+      return;
+    }
+    if (result.view === 'requests') {
+      const statuses = [['Aprobado / Listo en Bodega', 'Approved / Ready at Warehouse'],
+        ['En Tránsito', 'In Transit'], ['Entregado en Obra', 'Delivered to Job Site'],
+        ['Completado / Firmado', 'Completed / Signed'], ['Pendiente', 'Pending'],
+        ['Completado', 'Completed'], ['Cancelado', 'Canceled']];
+      donut('Requested materials by status', 'Request lines', chartGroups(rows, row => {
+        const note = String(row.note ?? '');
+        const match = statuses.find(([raw, translated]) => [raw, translated]
+          .some(status => note === status || note.startsWith(status + ' · ')));
+        return match?.[1] || 'Other / unspecified';
+      }));
+    } else {
+      donut('Movement breakdown', 'Recorded movements', chartGroups(rows, row => row.kind || 'Unclassified'));
+    }
+    bars(result.view === 'requests' ? 'Requests over time' : 'Movement activity over time',
+      'Records by date · Central Time', reportTimeline(rows));
+    const tools = result.view === 'tools';
+    const labels = tools ? row => row.item : row => row.site;
+    bars(tools ? 'Most active tools' : 'Job sites with the most activity',
+      'Up to 8 · records with a ' + (tools ? 'tool name' : 'job site'),
+      leaders(chartGroups(rows.filter(row => labels(row)), labels)));
+  }
+
+  function render() {
+    const body = get('body');
+    get('head').replaceChildren();
+    body.replaceChildren();
+    get('summary').replaceChildren();
+    get('pages').hidden = true;
+    save.hidden = result?.view !== 'stock';
+    const visible = filtered();
+    renderCharts(visible);
+    if (!result) return;
+    const col = columns();
+    const head = get('head').insertRow();
+    for (const [, label] of col) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = label;
+      head.append(th);
+    }
+    const totals = new Map();
+    for (const row of visible) {
+      if (row.kind) totals.set(row.kind, (totals.get(row.kind) || 0) + 1);
+    }
+    const metrics = [['Records', visible.length], ...totals];
+    if (result.view === 'stock') {
+      const missing = visible.filter(row => row.value == null).length;
+      metrics.push(['At or below minimum', visible.filter(row => row.minimum != null && row.quantity <= row.minimum).length],
+        [missing ? 'Priced stock subtotal' : 'Recorded stock value', currency.format(visible.reduce((total, row) => total + Number(row.value || 0), 0))]);
+    }
+    if (result.view === 'tool-stock') {
+      for (const [key, label] of toolColumns.slice(2)) {
+        metrics.push([label, visible.reduce((total, row) => total + Number(row[key]), 0)]);
+      }
+    }
+    if (result.view === 'counts') metrics.push(['Lines with differences', visible.filter(row => Number(row.variance) !== 0).length]);
+    for (const [label, value] of metrics) {
+      const card = document.createElement('div');
+      const caption = document.createElement('span');
+      const amount = document.createElement('strong');
+      caption.textContent = label;
+      amount.textContent = typeof value === 'number' ? number.format(value) : value;
+      card.append(caption, amount);
+      get('summary').append(card);
+    }
+
+    const pages = Math.max(1, Math.ceil(visible.length / pageSize));
+    page = Math.min(page, pages - 1);
+    for (const row of visible.slice(page * pageSize, (page + 1) * pageSize)) {
+      const tr = body.insertRow();
+      for (const [key] of col) tr.insertCell().textContent = display(key, row[key]);
+      if (result.view !== 'stock') continue;
+      const count = document.createElement('input');
+      count.type = 'number';
+      count.min = '0';
+      count.max = '999999999999';
+      count.step = '0.001';
+      count.value = countInputs.get(row.id) ?? '';
+      count.setAttribute('aria-label', 'Physical count for ' + row.item);
+      const diff = tr.cells[tr.cells.length - 1];
+      count.oninput = () => {
+        if (count.value || count.validity.badInput) countInputs.set(row.id, count.value || 'invalid');
+        else countInputs.delete(row.id);
+        updateDifference(diff, row, count);
+        renderCharts(filtered());
+        save.disabled = !countInputs.size;
+        save.textContent = 'Save physical count (' + countInputs.size + ')';
+      };
+      tr.cells[tr.cells.length - 2].replaceChildren(count);
+      updateDifference(diff, row, count);
+    }
+    if (!visible.length) {
+      const cell = body.insertRow().insertCell();
+      cell.colSpan = col.length;
+      cell.textContent = 'No records match the selected filters.';
+    }
+    save.textContent = 'Save physical count' + (countInputs.size ? ' (' + countInputs.size + ')' : '');
+    get('pages').hidden = pages <= 1;
+    get('prev').disabled = page === 0;
+    get('next').disabled = page >= pages - 1;
+    get('page-label').textContent = 'Page ' + (page + 1) + ' of ' + pages;
+    setBusy(busy);
+  }
+
+  function updatePeriod() {
+    const live = ['stock', 'tool-stock'].includes(form.elements.view.value);
+    form.querySelectorAll('[data-period]').forEach(label => {
+      label.hidden = live;
+      label.querySelector('input').disabled = live || busy;
+    });
+    get('note').textContent = live
+      ? 'Current balances at the time the report runs.'
+      : 'Dates include both endpoints and use Central Time (Texas).';
+  }
+
+  async function run() {
+    if (!canOpen() || busy) return;
+    if (countInputs.size && !confirm('Discard the unsaved physical counts?')) return;
+    const { view, from, to } = form.elements;
+    if (!from.disabled && (!from.value || !to.value || from.value > to.value)) {
+      status.textContent = 'Select a start date on or before the end date.';
+      return;
+    }
+
+    const owner = usuarioActual;
+    const request = { view: view.value, from: from.value, to: to.value };
+    countInputs.clear();
+    operation = null;
+    result = null;
+    page = 0;
+    kind.replaceChildren();
+    get('kind-label').hidden = true;
+    status.textContent = 'Loading report…';
+    setBusy(true);
+    render();
+    try {
+      const {data, error} = await _supabase.rpc('inventory_report', {
+        p_email: owner.email, p_password: owner.password, p_view: request.view,
+        p_from: request.from || null, p_to: request.to || null
+      });
+      if (owner !== usuarioActual) return;
+      if (error) throw error;
+      if (!Array.isArray(data)) throw new Error('Unexpected report response. Check the reports installation.');
+      result = { ...request, rows: data.map(row => ({
+        ...row, note: englishMovementNote(row.note),
+        ...(row.kind === 'Material request' ? {note: row.note.split(' · ').map(englishUIValue).join(' · ')} : {})
+      })) };
+      const kinds = [...new Set(result.rows.map(row => row.kind).filter(Boolean))].sort();
+      kind.replaceChildren(new Option('All movements', ''), ...kinds.map(value => new Option(value, value)));
+      get('kind-label').hidden = !kinds.length;
+      status.textContent = request.view === 'stock'
+        ? 'Enter counts for verified materials and save. Differences are recorded against system stock.'
+        : '';
+      render();
+    } catch (error) {
+      if (owner !== usuarioActual) return;
+      status.textContent = error.code === 'PGRST202'
+        ? 'Reports setup is required. Run inventory_reports.sql in Supabase, then run the report again.'
+        : 'Unable to run report. ' + error.message;
+    } finally {
+      if (owner === usuarioActual) setBusy(false);
+    }
+  }
+
+  async function saveCount() {
+    if (!canOpen() || busy || result?.view !== 'stock' || !countInputs.size) return;
+    const owner = usuarioActual;
+    const lines = result.rows.filter(row => countInputs.has(row.id)).map(row => ({
+      id: row.id, expected: row.quantity, counted: Number(countInputs.get(row.id))
+    }));
+    if (lines.some(row => !Number.isFinite(row.counted) || row.counted < 0 || row.counted > 999999999999
+        || !/^\d+(\.\d{1,3})?$/.test(String(row.counted)))) {
+      status.textContent = 'Use nonnegative quantities with up to three decimal places.';
+      return;
+    }
+    const signature = JSON.stringify(lines);
+    if (operation?.signature !== signature) operation = { signature, id: crypto.randomUUID() };
+    setBusy(true);
+    status.textContent = 'Saving physical count…';
+    try {
+      const {error} = await _supabase.rpc('save_inventory_count', {
+        p_email: owner.email, p_password: owner.password, p_id: operation.id, p_lines: lines
+      });
+      if (owner !== usuarioActual) return;
+      if (error) throw error;
+      countInputs.clear();
+      operation = null;
+      status.textContent = 'Saved ' + lines.length + ' verified material line(s). Open Physical count history to review.';
+      render();
+    } catch (error) {
+      if (owner === usuarioActual) status.textContent = 'Unable to save count. ' + error.message;
+    } finally {
+      if (owner === usuarioActual) setBusy(false);
+    }
+  }
+
+  function exportReport() {
+    if (!canOpen() || !result || busy) return;
+    const col = columns();
+    const rows = filtered().map(row => col.map(([key]) => {
+      if (result.view === 'stock' && key === 'counted') return countInputs.get(row.id) ?? '';
+      if (result.view === 'stock' && key === 'variance') {
+        const draft = countInputs.get(row.id);
+        return draft == null || !Number.isFinite(Number(draft)) ? '' : Number((Number(draft) - row.quantity).toFixed(3));
+      }
+      return key === 'date' ? display(key, row[key]) : row[key];
+    }));
+    const escape = value => {
+      let cell = String(value ?? '');
+      if (typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(cell)) cell = "'" + cell;
+      return '"' + cell.replaceAll('"', '""') + '"';
+    };
+    const csv = [col.map(([, label]) => label), ...rows].map(row => row.map(escape).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'inventory-' + result.view + '-' + (['stock', 'tool-stock'].includes(result.view)
+      ? today() : result.from + '-to-' + result.to) + '.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function clear() {
+    result = null;
+    countInputs.clear();
+    operation = null;
+    page = 0;
+    search.value = '';
+    form.reset();
+    kind.replaceChildren();
+    get('kind-label').hidden = true;
+    status.textContent = '';
+    setBusy(false);
+    updatePeriod();
+    render();
+  }
+
+  function open() {
+    if (result || busy) return;
+    const date = today();
+    form.elements.from.value = date.slice(0, 8) + '01';
+    form.elements.to.value = date;
+    updatePeriod();
+    run();
+  }
+
+  form.onsubmit = event => { event.preventDefault(); run(); };
+  form.elements.view.onchange = updatePeriod;
+  search.oninput = kind.onchange = () => { page = 0; render(); };
+  get('prev').onclick = () => { page--; render(); };
+  get('next').onclick = () => { page++; render(); };
+  save.onclick = saveCount;
+  download.onclick = exportReport;
+  return { canOpen, clear, open };
+})();
 
 
