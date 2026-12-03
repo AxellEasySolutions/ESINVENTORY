@@ -143,6 +143,7 @@ async function iniciarSesion(e) {
 }
 
 function cerrarSesion() {
+  document.getElementById('vehicle-tracking-dialog')?.close();
   localStorage.removeItem('sesion_usuario');
   usuarioActual = null;
   toolAssets.clear();
@@ -1999,7 +2000,19 @@ function renderizarTablaRequestTemp() {
   `).join('');
 }
 
+let materialRequestSubmitting = false;
+
 async function guardarRequest() {
+  if (materialRequestSubmitting) return;
+  materialRequestSubmitting = true;
+  try {
+    await guardarRequestYNotificar();
+  } finally {
+    materialRequestSubmitting = false;
+  }
+}
+
+async function guardarRequestYNotificar() {
   const obra = document.getElementById('req-obra').value;
   const contratista = document.getElementById('req-contratista').value;
   const notas = document.getElementById('req-notas').value.trim();
@@ -2039,13 +2052,21 @@ async function guardarRequest() {
 
   if (errReq) return alert('Unable to create request: ' + errReq.message);
 
-  for (const item of listaRequestTemp) {
-    await _supabase.from('request_items').insert([{
-      request_id: req.id,
-      producto_id: item.producto_id,
-      cantidad: item.cantidad
-    }]);
+  const items = listaRequestTemp.map(item => ({
+    request_id: req.id,
+    producto_id: item.producto_id,
+    cantidad: item.cantidad
+  }));
+  const { error: itemsError } = await _supabase.from('request_items').insert(items);
+  if (itemsError) {
+    const { error: cleanupError } = await _supabase.from('requests').delete().eq('id', req.id);
+    if (cleanupError) cargarDatos();
+    return alert(cleanupError
+      ? `Request ${numOrdenGenerado} was created without materials. Check the saved request before trying again.`
+      : 'Unable to save requested materials: ' + itemsError.message);
+  }
 
+  for (const item of items) {
     const { data: prod } = await _supabase.from('productos').select('stock_actual').eq('id', item.producto_id).single();
     if (prod) {
       const nuevoStock = Math.max(0, prod.stock_actual - item.cantidad);
@@ -2056,7 +2077,22 @@ async function guardarRequest() {
     }
   }
 
-  alert(`Request ${numOrdenGenerado} created successfully!`);
+  let emailSent = false;
+  try {
+    const { data } = await _supabase.functions.invoke('material-request-email', {
+      body: {
+        p_email: usuarioActual?.email,
+        p_password: usuarioActual?.password,
+        p_request_id: String(req.id)
+      }
+    });
+    emailSent = data?.sent === true;
+  } catch (error) {
+    console.warn('Material request notification was not confirmed.');
+  }
+  alert(emailSent
+    ? `Request ${numOrdenGenerado} created. Email notification sent.`
+    : `Request ${numOrdenGenerado} created. Email notification could not be confirmed.`);
   listaRequestTemp = [];
   renderizarTablaRequestTemp();
   document.getElementById('req-obra').value = '';
@@ -2385,6 +2421,9 @@ async function cargarRequestTracking() {
             <option value="Entregado en Obra" ${estadoTrack === 'Entregado en Obra' ? 'selected' : ''}>📍 Delivered to Job Site</option>
             <option value="Completado / Firmado" ${estadoTrack === 'Completado / Firmado' ? 'selected' : ''}>✅ Completed / Signed</option>
           </select>
+          ${estadoTrack === 'En Tránsito' && ['ADMIN', 'SUPERADMIN'].includes(usuarioActual?.rol)
+            ? '<button type="button" class="section-refresh vehicle-tracking-open" onclick="openVehicleTracking()">View on Map</button>' : ''}
+
         </td>
       </tr>
     `;
@@ -3458,3 +3497,234 @@ const inventoryReports = (() => {
 })();
 
 
+
+const vehicleTrackingDialog = document.getElementById('vehicle-tracking-dialog');
+const vehicleTrackingStatus = document.getElementById('vehicle-tracking-status');
+const vehicleTrackingTelemetry = document.getElementById('vehicle-tracking-telemetry');
+const vehicleTrackingMap = document.getElementById('vehicle-tracking-map');
+const vehicleTrackingCenter = document.getElementById('vehicle-tracking-center');
+const vehicleTrackingExternal = document.getElementById('vehicle-tracking-external');
+const vehicleTrackingTileStatus = document.getElementById('vehicle-tracking-tile-status');
+
+let vehicleMap;
+let vehicleMarker;
+let vehicleTrackingTimer;
+let vehicleTrackingSession = 0;
+let vehicleTrackingNextLinxupCheck = 0;
+let vehicleTrackingFollowing = true;
+let vehicleTrackingLinxupRequest;
+const vehicleRouteStatus = document.getElementById('vehicle-route-status');
+const vehicleRouteFit = document.getElementById('vehicle-route-fit');
+let vehicleRoute;
+let vehicleRouteLine;
+let vehicleRouteEndpoints;
+let vehicleRouteNextCheck = 0;
+let vehicleRoutePoints = new Map();
+
+function drawVehicleRoute() {
+  if (!vehicleRoute || !vehicleMap) return;
+  const coordinates = [...vehicleRoutePoints.values()]
+    .sort((a, b) => a.time - b.time)
+    .map(point => [point.latitude, point.longitude]);
+  vehicleRouteEndpoints?.clearLayers();
+  if (coordinates.length < 2) {
+    vehicleRouteLine?.setLatLngs([]);
+    vehicleRouteFit.disabled = true;
+    return;
+  }
+  if (!vehicleRouteLine) {
+    vehicleRouteLine = L.polyline([], { color: '#1976d2', weight: 5, opacity: 0.95, smoothFactor: 0 }).addTo(vehicleMap);
+    vehicleRouteEndpoints = L.layerGroup().addTo(vehicleMap);
+  }
+  vehicleRouteLine.setLatLngs(coordinates);
+  const endpoints = [{ coordinates: coordinates[0], label: 'A', title: 'First recorded point' }];
+  if (!vehicleRoute.active) {
+    endpoints.push({ coordinates: coordinates[coordinates.length - 1], label: 'B', title: 'Last recorded point' });
+  }
+  for (const endpoint of endpoints) {
+    const icon = L.divIcon({
+      className: 'vehicle-route-endpoint',
+      html: endpoint.label,
+      iconSize: [25, 25],
+      iconAnchor: [12, 12]
+    });
+    L.marker(endpoint.coordinates, { icon, title: endpoint.title, zIndexOffset: -100 }).addTo(vehicleRouteEndpoints);
+  }
+  vehicleRouteFit.disabled = false;
+}
+
+async function refreshVehicleRoute(session, credentials) {
+  try {
+    const { data, error } = await _supabase.functions.invoke('linxup-route', { body: credentials });
+    if (session !== vehicleTrackingSession || !vehicleTrackingDialog.open || !vehicleMap || vehicleTrackingMap.hidden) return;
+    if (error) throw error;
+    if (!data) {
+      vehicleRoute = null;
+      vehicleRoutePoints.clear();
+      vehicleRouteLine?.setLatLngs([]);
+      vehicleRouteEndpoints?.clearLayers();
+      vehicleRouteFit.disabled = true;
+      vehicleRouteStatus.textContent = 'No trip found in the past 90 days.';
+      return;
+    }
+
+    if (!data.active || vehicleRoute?.start !== data.start) vehicleRoutePoints.clear();
+    vehicleRoute = data;
+    for (const point of data.points) vehicleRoutePoints.set(point.time, point);
+    drawVehicleRoute();
+    const label = data.active ? 'Trip in progress' : 'Last completed trip';
+    vehicleRouteStatus.textContent = label + (vehicleRoutePoints.size < 2 ? ' | Waiting for more GPS points' : '') +
+      ' | ' + new Date(data.start).toLocaleString() +
+      (data.active ? '' : ' to ' + new Date(data.end).toLocaleString());
+  } catch {
+    if (session === vehicleTrackingSession && vehicleTrackingDialog.open && !vehicleTrackingMap.hidden) {
+      vehicleRouteStatus.textContent = vehicleRoute ? 'Showing last loaded route | Refresh pending' : 'Could not load the route. Retrying shortly.';
+    }
+  }
+}
+
+vehicleRouteFit.addEventListener('click', () => {
+  if (!vehicleRouteLine || !vehicleMap || vehicleRouteFit.disabled) return;
+  vehicleTrackingFollowing = false;
+  vehicleTrackingCenter.textContent = 'Resume following';
+  vehicleMap.fitBounds(vehicleRouteLine.getBounds(), { padding: [24, 24], maxZoom: 16 });
+});
+
+
+async function refreshVehicleTracking(session) {
+  try {
+    const credentials = { p_email: usuarioActual.email, p_password: usuarioActual.password };
+    const { data, error } = await _supabase.rpc('inventory_read_delivery_position', credentials);
+    const now = Date.now();
+    const hasRecentPosition = data && now - Date.parse(data.recordedAt) < 60000;
+    if (session !== vehicleTrackingSession || !vehicleTrackingDialog.open || !usuarioActual) return;
+    if (error) throw error;
+    if (!hasRecentPosition && now >= vehicleTrackingNextLinxupCheck && !vehicleTrackingLinxupRequest) {
+      vehicleTrackingNextLinxupCheck = now + 60000;
+      // Supabase stores the REST result. Keep polling while Linxup responds.
+      vehicleTrackingLinxupRequest = _supabase.functions.invoke('linxup-current', { body: credentials })
+        .catch(() => null)
+        .finally(() => { vehicleTrackingLinxupRequest = null; });
+    }
+
+    if (!data) {
+      vehicleTrackingTelemetry.hidden = true;
+      vehicleTrackingExternal.hidden = true;
+      vehicleTrackingMap.hidden = true;
+      vehicleTrackingCenter.disabled = true;
+      vehicleTrackingStatus.textContent = 'Waiting for a GPS update for an active delivery.';
+    } else {
+      const recorded = new Date(data.recordedAt);
+      const age = Math.max(0, Math.floor((Date.now() - recorded.getTime()) / 60000));
+      vehicleTrackingStatus.textContent = 'Last GPS report: ' + recorded.toLocaleString() +
+        (age >= 5 ? ' (' + age + ' min ago)' : '');
+      const engine = data.engineOn === true ? 'Engine on' : data.engineOn === false ? 'Engine off' : 'Engine status unavailable';
+      const speed = Number.isFinite(data.speed) ? Math.round(data.speed) + ' MPH' : 'Speed unavailable';
+      const motion = data.engineOn === true && data.speed === 0 ? 'Stationary' : data.speed > 0 ? 'Moving' : '';
+      vehicleTrackingTelemetry.textContent = [engine, speed, motion, age >= 3 ? 'Last reported status' : ''].filter(Boolean).join(' | ');
+      vehicleTrackingTelemetry.dataset.engine = data.engineOn === true ? 'on' : data.engineOn === false ? 'off' : 'unknown';
+      vehicleTrackingTelemetry.hidden = false;
+      const coordinates = [data.latitude, data.longitude];
+      const mapsUrl = new URL('https://www.google.com/maps/search/');
+      mapsUrl.searchParams.set('api', '1');
+      mapsUrl.searchParams.set('query', coordinates.join(','));
+      vehicleTrackingExternal.href = mapsUrl.href;
+      vehicleTrackingExternal.hidden = false;
+      vehicleTrackingMap.hidden = false;
+
+      if (!vehicleMap) {
+        vehicleMap = L.map(vehicleTrackingMap).setView(coordinates, 15);
+        const streets = L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', {
+          maxZoom: 19,
+          attribution: '<a href="https://www.usgs.gov/programs/national-geospatial-program/national-map">USGS The National Map</a>'
+        }).on('tileerror', () => {
+          vehicleTrackingTileStatus.hidden = false;
+        }).on('loading', () => {
+          vehicleTrackingTileStatus.hidden = true;
+        }).addTo(vehicleMap);
+        const aerial = L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', {
+          maxZoom: 19,
+          maxNativeZoom: 16,
+          attribution: '<a href="https://www.usgs.gov/programs/national-geospatial-program/national-map">USGS The National Map</a>'
+        }).on('tileerror', () => {
+          vehicleTrackingTileStatus.hidden = false;
+        }).on('loading', () => {
+          vehicleTrackingTileStatus.hidden = true;
+        });
+        L.control.layers({ Streets: streets, Aerial: aerial }, null, { position: 'topright' }).addTo(vehicleMap);
+        vehicleMap.on('dragstart', () => {
+          vehicleTrackingFollowing = false;
+          vehicleTrackingCenter.textContent = 'Resume following';
+        });
+        vehicleMarker = L.marker(coordinates, { title: 'Delivery truck' }).addTo(vehicleMap);
+      } else if (!vehicleMarker.getLatLng().equals(coordinates)) {
+        vehicleMarker.setLatLng(coordinates);
+        if (vehicleTrackingFollowing) vehicleMap.panTo(coordinates, { animate: true, duration: 0.4 });
+      }
+      vehicleMap.invalidateSize({ pan: false });
+      vehicleTrackingCenter.disabled = false;
+      if (vehicleRoute?.active && recorded.getTime() >= vehicleRoute.start &&
+          !vehicleRoutePoints.has(recorded.getTime())) {
+        vehicleRoutePoints.set(recorded.getTime(), { time: recorded.getTime(), latitude: data.latitude, longitude: data.longitude });
+        drawVehicleRoute();
+      }
+      if (now >= vehicleRouteNextCheck) {
+        vehicleRouteNextCheck = now + 30000;
+        void refreshVehicleRoute(session, credentials);
+      }
+
+    }
+  } catch (error) {
+    if (session !== vehicleTrackingSession || !vehicleTrackingDialog.open) return;
+    vehicleTrackingMap.hidden = true;
+    vehicleTrackingTelemetry.hidden = true;
+    vehicleTrackingCenter.disabled = true;
+    vehicleTrackingStatus.textContent = error?.code === '42501'
+      ? 'Your account does not have access to delivery GPS.'
+      : 'Could not load delivery GPS. Retrying shortly.';
+  }
+
+  if (session === vehicleTrackingSession && vehicleTrackingDialog.open) {
+    vehicleTrackingTimer = setTimeout(() => refreshVehicleTracking(session), 5000);
+  }
+}
+
+function openVehicleTracking() {
+  if (!usuarioActual || vehicleTrackingDialog.open) return;
+  vehicleTrackingMap.hidden = true;
+  vehicleTrackingCenter.disabled = true;
+  vehicleTrackingExternal.hidden = true;
+  vehicleTrackingTileStatus.hidden = true;
+  vehicleTrackingTelemetry.hidden = true;
+  vehicleTrackingFollowing = true;
+  vehicleTrackingCenter.textContent = 'Center on truck';
+  vehicleTrackingDialog.showModal();
+  if (!window.L) {
+    vehicleTrackingStatus.textContent = 'The map could not load. Check your connection and reload the page.';
+    return;
+  }
+  vehicleRouteNextCheck = 0;
+  vehicleRouteStatus.textContent = 'Loading trip route...';
+  vehicleRouteFit.disabled = true;
+  vehicleTrackingStatus.textContent = 'Loading GPS location…';
+  refreshVehicleTracking(++vehicleTrackingSession);
+}
+
+vehicleTrackingCenter.addEventListener('click', () => {
+  if (!vehicleMap || !vehicleMarker) return;
+  vehicleTrackingFollowing = true;
+  vehicleTrackingCenter.textContent = 'Center on truck';
+  vehicleMap.panTo(vehicleMarker.getLatLng());
+});
+
+vehicleTrackingDialog.addEventListener('close', () => {
+  vehicleTrackingSession++;
+  clearTimeout(vehicleTrackingTimer);
+  if (vehicleMap) vehicleMap.remove();
+  vehicleMap = null;
+  vehicleMarker = null;
+  vehicleRoute = null;
+  vehicleRouteLine = null;
+  vehicleRouteEndpoints = null;
+  vehicleRoutePoints.clear();
+});
