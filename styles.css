@@ -1442,3 +1442,59 @@ body {
   background: #e7eef3;
 }
 .report-chart-track span { display: block; height: 100%; background: #097782; border-radius: inherit; }
+
+#vehicle-tracking-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(900px, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: #fff;
+  color: #1e293b;
+}
+
+#vehicle-tracking-dialog::backdrop { background: rgb(15 23 42 / 65%); }
+
+.vehicle-tracking-header,
+.vehicle-tracking-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.vehicle-tracking-header h2 { margin: 0; font-size: 1.125rem; }
+
+#vehicle-tracking-map {
+  height: min(55dvh, 500px);
+  border-radius: 8px;
+}
+
+.vehicle-tracking-actions { justify-content: flex-end; margin-top: .75rem; }
+.vehicle-tracking-open { margin: .35rem 0 0 .35rem; }
+
+#vehicle-tracking-telemetry {
+  width: fit-content;
+  border-radius: 6px;
+  padding: .3rem .6rem;
+  margin: .4rem 0 .6rem;
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 600;
+}
+#vehicle-tracking-telemetry[data-engine="on"] { background: #dcfce7; color: #166534; }
+
+.vehicle-route-endpoint {
+  display: grid;
+  place-items: center;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #104e7d;
+  color: #fff;
+  font: 700 13px/1 system-ui, sans-serif;
+  box-shadow: 0 1px 4px #0005;
+}
