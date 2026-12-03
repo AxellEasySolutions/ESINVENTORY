@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Easy Solutions - Inventory Management</title>
-  <link rel="stylesheet" href="styles.css?v=inventory-reports-charts-2">
+  <link rel="stylesheet" href="styles.css?v=inventory-linxup-9">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
 <style>
@@ -63,7 +63,9 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
 #tool-document-viewer h3 {font-size:14px;margin:.9rem 0 .35rem}
 #tool-document-viewer p {margin:.4rem 0}
 #tool-document-viewer [hidden] {display:none}
-</style></head>
+</style>  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
+</head>
 <body>
 
   <!-- PANTALLA DE LOGIN -->
@@ -1387,9 +1389,31 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
   });
 })();
 </script>
-<script src="app.js?v=inventory-reports-charts-2"></script>
+<dialog id="vehicle-tracking-dialog" aria-labelledby="vehicle-tracking-title">
+  <div class="vehicle-tracking-header">
+    <h2 id="vehicle-tracking-title">2019 Ford XKZ-0230 George</h2>
+    <form method="dialog"><button type="submit" class="section-refresh">Close</button></form>
+  </div>
+  <p id="vehicle-tracking-status" role="status" aria-live="polite"></p>
+  <p id="vehicle-tracking-telemetry" hidden></p>
+  <div id="vehicle-tracking-map" aria-label="Delivery vehicle map" hidden></div>
+  <p id="vehicle-tracking-tile-status" role="status" hidden>Some map tiles could not load. You can still open the GPS point in Google Maps.</p>
+  <p id="vehicle-route-status" role="status"></p>
+  <div class="vehicle-tracking-actions">
+    <button type="button" class="section-refresh" id="vehicle-route-fit" disabled>Fit route</button>
+    <a id="vehicle-tracking-external" target="_blank" rel="noopener noreferrer" hidden>Open in Google Maps</a>
+    <button type="button" class="section-refresh" id="vehicle-tracking-center" disabled>Center on truck</button>
+  </div>
+</dialog>
+<script src="app.js?v=inventory-material-email-1"></script>
 </body>
 </html>
+
+
+
+
+
+
 
 
 
