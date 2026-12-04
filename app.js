@@ -1596,12 +1596,11 @@ function renderizarCesta(numeroOrden = cestaNumeroOrdenActual) {
   if (!tbody) return;
 
   if (cestaMateriales.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-muted);">The delivery cart is empty. Select materials above.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted);">The delivery cart is empty. Select materials above.</td></tr>';
     return;
   }
 
   tbody.innerHTML = cestaMateriales.map((item, idx) => {
-    const numDash = `${numeroOrden}-DASH-${String(idx + 1).padStart(2, '0')}`;
     const estaListo = item.picked || false;
 
     return `
@@ -1609,7 +1608,6 @@ function renderizarCesta(numeroOrden = cestaNumeroOrdenActual) {
         <td><b>${item.sku}</b></td>
         <td>${item.nombre}</td>
         <td>${englishUIValue(item.categoria)}</td>
-        <td style="text-align:center; font-family:monospace; font-weight:bold; color:var(--primary-blue); font-size:0.85rem;">${numDash}</td>
         <td style="text-align:center; font-weight:bold; font-size:1rem;">${item.cantidad}</td>
         <td class="no-print" style="text-align:center;">
           <div style="display:inline-flex; align-items:center; gap:0.75rem; justify-content:center;">
@@ -2016,9 +2014,12 @@ async function guardarRequestYNotificar() {
   const obra = document.getElementById('req-obra').value;
   const contratista = document.getElementById('req-contratista').value;
   const notas = document.getElementById('req-notas').value.trim();
+  const entregaInput = document.getElementById('req-delivery-at');
 
   if (!obra || !contratista) return alert('Please select a job site and contractor.');
   if (listaRequestTemp.length === 0) return alert('Add at least one material to the request.');
+  if (!entregaInput.reportValidity()) return;
+  const entregaProgramada = entregaInput.value;
 
   // Obtener todos los números de orden existentes para hallar el valor máximo real
   const { data: requestsBD } = await _supabase
@@ -2045,6 +2046,7 @@ async function guardarRequestYNotificar() {
     obra_destino: obra,
     solicitante: contratista,
     notas,
+    entrega_programada: entregaProgramada,
     estado: 'Pendiente',
     estado_seguimiento: 'Aprobado / Listo en Bodega',
     created_by: usuarioActual ? usuarioActual.nombre : 'WFH User'
@@ -2098,7 +2100,19 @@ async function guardarRequestYNotificar() {
   document.getElementById('req-obra').value = '';
   document.getElementById('req-contratista').value = '';
   document.getElementById('req-notas').value = '';
+  entregaInput.value = '';
   cargarDatos();
+}
+
+function formatearFechaRequest(valor, zonaHoraria) {
+  if (!valor) return '—';
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return '—';
+  return fecha.toLocaleString('en-US', {
+    timeZone: zonaHoraria,
+    year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: '2-digit', minute: '2-digit'
+  });
 }
 
 async function cargarHistorialRequests() {
@@ -2115,7 +2129,7 @@ async function cargarHistorialRequests() {
     return error;
   }
   if (!requests || requests.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:var(--text-muted);">No requests found.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color:var(--text-muted);">No requests found.</td></tr>';
     return;
   }
 
@@ -2143,7 +2157,10 @@ async function cargarHistorialRequests() {
     return `
       <tr>
         <td style="font-family:monospace; font-weight:bold; color:var(--primary-blue); font-size:0.9rem;">${numOrden}</td>
-        <td>${new Date(r.fecha).toLocaleDateString('en-US')} ${new Date(r.fecha).toLocaleTimeString('en-US', {hour: '2-digit', minute:'2-digit'})}</td>
+        <td>${formatearFechaRequest(r.fecha, 'America/Chicago')}</td>
+        <td>${r.entrega_programada
+          ? formatearFechaRequest(r.entrega_programada + 'Z', 'UTC')
+          : '—'}</td>
         <td><b>${r.obra_destino || 'N/A'}</b></td>
         <td>${r.solicitante || 'N/A'}</td>
         <td style="font-size:0.82rem;">${resumenMateriales}</td>
