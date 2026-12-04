@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Easy Solutions - Inventory Management</title>
-  <link rel="stylesheet" href="styles.css?v=inventory-linxup-9">
+  <link rel="stylesheet" href="styles.css?v=inventory-material-delivery-1">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
 <style>
@@ -427,13 +427,12 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
       <th>SKU</th>
       <th>Material / Description</th>
       <th>Category</th>
-      <th style="text-align:center; color:var(--primary-blue);">DASH NO.</th>
       <th style="text-align:center;">Quantity Delivered</th>
       <th class="no-print" style="text-align:center;">Action</th>
     </tr>
   </thead>
   <tbody id="cesta-items-body">
-    <tr><td colspan="6" style="text-align:center; color:var(--text-muted);">The delivery cart is empty. Select materials above.</td></tr>
+    <tr><td colspan="5" style="text-align:center; color:var(--text-muted);">The delivery cart is empty. Select materials above.</td></tr>
   </tbody>
 </table>
 
@@ -1153,7 +1152,7 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
           <button type="button" class="section-refresh no-print" data-refresh="etiquetas">Refresh</button></h3>
           
           <div class="data-section-body" style="display: flex; flex-direction: column; gap: 1rem;">
-            <div style="display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 0.75rem;">
+            <div class="material-request-fields">
               <div>
                 <label style="font-size:0.75rem; font-weight:700; color:var(--text-dark);">Destination Project / Job Site *</label>
                 <select id="req-obra" style="width:100%; padding:0.55rem; border:1px solid var(--border-color); border-radius:6px; background:#fff; font-size:0.85rem;" required>
@@ -1165,6 +1164,10 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
                 <select id="req-contratista" style="width:100%; padding:0.55rem; border:1px solid var(--border-color); border-radius:6px; background:#fff; font-size:0.85rem;" required>
                   <option value="">Select Contractor</option>
                 </select>
+              </div>
+              <div>
+                <label for="req-delivery-at" style="font-size:0.75rem; font-weight:700; color:var(--text-dark);">Scheduled Delivery (Central) *</label>
+                <input type="datetime-local" id="req-delivery-at" required style="width:100%; padding:0.55rem; border:1px solid var(--border-color); border-radius:6px; font-size:0.85rem;">
               </div>
               <div>
                 <label style="font-size:0.75rem; font-weight:700; color:var(--text-dark);">Delivery Notes / Instructions</label>
@@ -1217,7 +1220,8 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
             <thead>
               <tr>
                 <th>Order No.</th>
-                <th>Date</th>
+                <th>Created (Central)</th>
+                <th>Scheduled Delivery (Central)</th>
                 <th>Destination Job Site</th>
                 <th>Contractor</th>
                 <th>Requested Materials</th>
@@ -1405,9 +1409,19 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
     <button type="button" class="section-refresh" id="vehicle-tracking-center" disabled>Center on truck</button>
   </div>
 </dialog>
-<script src="app.js?v=inventory-material-email-1"></script>
+<script src="app.js?v=inventory-material-delivery-1"></script>
 </body>
 </html>
+
+
+
+
+
+
+
+
+
+
 
 
 
