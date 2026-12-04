@@ -1498,3 +1498,16 @@ body {
   font: 700 13px/1 system-ui, sans-serif;
   box-shadow: 0 1px 4px #0005;
 }
+
+.material-request-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.75rem;
+}
+
+.material-request-fields input,
+.material-request-fields select {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
