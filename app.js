@@ -87,7 +87,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const {data} = await _supabase.rpc('inventory_login', {p_email: saved.email, p_password: saved.password});
     if (data) {
       usuarioActual = {...data, password: saved.password};
-      iniciarInterfaz();
+      await iniciarInterfaz();
     } else {
       localStorage.removeItem('sesion_usuario');
     }
@@ -139,13 +139,15 @@ async function iniciarSesion(e) {
 
   usuarioActual = {...usuario, password};
   localStorage.setItem('sesion_usuario', JSON.stringify(usuarioActual));
-  iniciarInterfaz();
+  await iniciarInterfaz();
 }
 
 function cerrarSesion() {
   document.getElementById('vehicle-tracking-dialog')?.close();
   localStorage.removeItem('sesion_usuario');
   usuarioActual = null;
+  inventoryAccess = null;
+  management.clear();
   toolAssets.clear();
   inventoryReports.clear();
   document.body.classList.remove('accounting-access');
@@ -154,13 +156,13 @@ function cerrarSesion() {
   cerrarEdicionTax();
   document.getElementById('purchase-form').reset();
   inicializarControlesTaxes();
-  switchTab('dashboard');
+  switchTab('no-access');
+  applyInventoryAccess();
   document.getElementById('login-screen').style.display = 'grid';
   document.getElementById('login-form').reset();
 }
 
-function iniciarInterfaz() {
-  document.getElementById('login-screen').style.display = 'none';
+async function iniciarInterfaz() {
   
   const superAdmins = [
     'axell@myeasysolutions.com',
@@ -190,9 +192,15 @@ function iniciarInterfaz() {
   if (elRole) elRole.innerText = rolEtiqueta;
 
   aplicarPermisosRol();
-  cargarDatos();
+  document.getElementById('access-status').textContent = 'Loading permissions…';
+  await refreshAccess();
+  if (!usuarioActual) return;
+  if (!inventoryAccess) {
+    document.getElementById('access-status').textContent = 'Permissions are unavailable. Check the connection and the Management migration.';
+    applyInventoryAccess();
+  }
+  document.getElementById('login-screen').style.display = 'none';
   suscribirPresenciaEnVivo();
-  escucharNotificacionesRequests();
 }
 
 function comprasRPC(action, input = {}) {
@@ -367,9 +375,10 @@ function escucharNotificacionesRequests() {
         table: 'requests'
       },
       (payload) => {
+        if (!canAccess('etiquetas')) return;
         const nuevoReq = payload.new;
         
-        cargarHistorialRequests();
+        if (canAccess('etiquetas')) cargarHistorialRequests();
 
         if (nuevoReq && usuarioActual && nuevoReq.created_by !== usuarioActual.nombre) {
           mostrarNotificacionFlotante(nuevoReq);
@@ -469,12 +478,12 @@ async function cargarDatos() {
   renderizarDashboard(productos || [], movimientos || [], obras || [], salidasRecientes || []);
   renderizarTablaInventario(productos || []);
   renderizarMovimientos(movimientos || []);
-  cargarHistorialCompras();
-  cargarHistorialSalidas();
-  cargarSalidasParaDevolucion();
-  cargarHistorialDevoluciones();
-  cargarHistorialRequests();
-  cargarRequestTracking();
+  if (canAccess('compras')) cargarHistorialCompras();
+  if (canAccess('salidas')) cargarHistorialSalidas();
+  if (canAccess('salidas')) cargarSalidasParaDevolucion();
+  if (canAccess('salidas')) cargarHistorialDevoluciones();
+  if (canAccess('etiquetas')) cargarHistorialRequests();
+  if (canAccess('vencimientos')) cargarRequestTracking();
   
   poblarSelectProductos(productos || []);
   poblarSelectObras(obras || []);
@@ -676,6 +685,7 @@ async function prepararEdicionProducto(id) {
 
 async function guardarProducto(e) {
   e.preventDefault();
+  if (!canAccess('inventario')) return;
   const prodData = {
     sku: document.getElementById('prod-sku').value,
     nombre: document.getElementById('prod-nombre').value,
@@ -703,6 +713,7 @@ async function guardarProducto(e) {
 }
 
 async function eliminarProducto(id) {
+  if (!canAccess('inventario')) return;
   if (confirm('Delete this product?')) {
     const { error } = await _supabase.from('productos').delete().eq('id', id);
     if (error) alert('Unable to delete: ' + error.message);
@@ -869,6 +880,7 @@ function calcularTotalCompra() {
 
 async function registrarCompra(e) {
   e.preventDefault();
+  if (!canAccess('compras')) return;
 
   const prodId = document.getElementById('compra-producto').value;
   const proveedor = document.getElementById('compra-proveedor').value;
@@ -1134,6 +1146,7 @@ function calcularEdicionTax() {
 
 async function guardarEdicionTax(e) {
   e.preventDefault();
+  if (!canAccess('compras')) return;
   if (!usuarioActual?.accounting) {
     return alert('Only authorized accounting users can edit sales tax.');
   }
@@ -1244,6 +1257,7 @@ function exportarTaxesCSV() {
 // ==========================================
 async function registrarSalidaModule(e) {
   e.preventDefault();
+  if (!canAccess('salidas')) return;
 
   const prodId = document.getElementById('salida-producto').value;
   const obra = document.getElementById('salida-obra').value;
@@ -1448,6 +1462,7 @@ async function actualizarDisponibilidadDevolucion() {
 
 async function registrarDevolucionParcial(e) {
   e.preventDefault();
+  if (!canAccess('salidas')) return;
   const sel = document.getElementById('devolucion-salida');
   const cantidad = convertirCantidadDevolucion(document.getElementById('devolucion-cantidad')?.value);
   const estado = document.getElementById('devolucion-estado')?.value;
@@ -1540,6 +1555,7 @@ async function cargarHistorialDevoluciones() {
 // 7. CESTA DE ENTREGA (CON CHECKBOX DE PREPARACIÓN)
 // ==========================================
 function agregarACesta() {
+  if (!canAccess('movil')) return;
   const select = document.getElementById('cesta-producto-select');
   const prodId = select.value;
   const cantidad = Number(document.getElementById('cesta-cantidad-input').value) || 1;
@@ -1623,6 +1639,7 @@ function renderizarCesta(numeroOrden = cestaNumeroOrdenActual) {
 }
 
 function imprimirConduce() {
+  if (!canAccess('movil')) return;
   if (cestaMateriales.length === 0) {
     return alert('Add at least one material to the cart before printing.');
   }
@@ -1645,6 +1662,7 @@ function imprimirConduce() {
 // ==========================================
 async function registrarObra(e) {
   e.preventDefault();
+  if (!canAccess('obras')) return;
   const id = document.getElementById('obra-id') ? document.getElementById('obra-id').value : null;
   const direccion = document.getElementById('obra-direccion').value.trim();
 
@@ -1725,6 +1743,7 @@ async function prepararEdicionObra(id) {
 }
 
 async function eliminarObra(id) {
+  if (!canAccess('obras')) return;
   if (confirm('Delete this job site?')) {
     const { error } = await _supabase.from('obras').delete().eq('id', id);
     if (error) alert('Unable to delete job site: ' + error.message);
@@ -1737,6 +1756,7 @@ async function eliminarObra(id) {
 // ==========================================
 async function registrarContratista(e) {
   e.preventDefault();
+  if (!canAccess('contratistas')) return;
   const id = document.getElementById('cnt-id') ? document.getElementById('cnt-id').value : null;
 
   const cntData = {
@@ -1838,6 +1858,7 @@ async function prepararEdicionContratista(id) {
 }
 
 async function eliminarContratista(id) {
+  if (!canAccess('contratistas')) return;
   if (confirm('Are you sure you want to delete this contractor?')) {
     const { error } = await _supabase.from('contratistas').delete().eq('id', id);
     if (error) alert('Error deleting: ' + error.message);
@@ -1850,6 +1871,7 @@ async function eliminarContratista(id) {
 // ==========================================
 async function registrarProveedor(e) {
   e.preventDefault();
+  if (!canAccess('proveedores')) return;
   const id = document.getElementById('prov-id') ? document.getElementById('prov-id').value : null;
 
   const provData = {
@@ -1928,6 +1950,7 @@ async function prepararEdicionProveedor(id) {
 }
 
 async function eliminarProveedor(id) {
+  if (!canAccess('proveedores')) return;
   if (confirm('Delete this supplier?')) {
     const { error } = await _supabase.from('proveedores').delete().eq('id', id);
     if (error) alert('Unable to delete supplier: ' + error.message);
@@ -2001,6 +2024,7 @@ function renderizarTablaRequestTemp() {
 let materialRequestSubmitting = false;
 
 async function guardarRequest() {
+  if (!canAccess('etiquetas')) return;
   if (materialRequestSubmitting) return;
   materialRequestSubmitting = true;
   try {
@@ -2011,6 +2035,7 @@ async function guardarRequest() {
 }
 
 async function guardarRequestYNotificar() {
+  if (!canAccess('etiquetas')) return;
   const obra = document.getElementById('req-obra').value;
   const contratista = document.getElementById('req-contratista').value;
   const notas = document.getElementById('req-notas').value.trim();
@@ -2213,6 +2238,7 @@ async function cargarHistorialRequests() {
 
 // ELIMINACIÓN EXCLUSIVA PARA SUPERADMIN CON REINTEGRO AUTOMÁTICO AL INVENTARIO
 async function eliminarRequest(requestId) {
+  if (!canAccess('etiquetas')) return;
   const superAdmins = [
     'axell@myeasysolutions.com',
     'arvin@myeasysolutions.com',
@@ -2272,6 +2298,7 @@ async function eliminarRequest(requestId) {
 
 // CARGAR DETALLES DEL REQUEST EN CESTA
 async function cargarRequestEnCesta(requestId) {
+  if (!canAccess('movil')) return;
   const { data: req, error } = await _supabase
     .from('requests')
     .select('*, request_items(*, productos(*))')
@@ -2309,6 +2336,7 @@ async function cargarRequestEnCesta(requestId) {
 
 // APROBACIÓN DEFINITIVA Y REGISTRO EN SALIDAS / KARDEX
 async function despacharRequest(requestId) {
+  if (!canAccess('etiquetas')) return;
   if (!confirm('Dispatch this request and finalize the delivery?')) return;
 
   const { data: req, error: errReq } = await _supabase
@@ -2351,6 +2379,7 @@ async function despacharRequest(requestId) {
 
 // CANCELACIÓN DE REQUEST Y DEVOLUCIÓN AUTOMÁTICA DE STOCK
 async function cancelarRequest(requestId) {
+  if (!canAccess('etiquetas')) return;
   if (!confirm('Cancel this request? Reserved materials will be returned to inventory.')) return;
 
   const { data: req, error: errReq } = await _supabase
@@ -2466,6 +2495,7 @@ function actualizarKpisTracking(requests) {
 }
 
 async function actualizarEstadoTracking(requestId, nuevoEstado) {
+  if (!canAccess('vencimientos')) return;
   const { error } = await _supabase
     .from('requests')
     .update({
@@ -2478,7 +2508,7 @@ async function actualizarEstadoTracking(requestId, nuevoEstado) {
     return alert('Unable to update delivery status: ' + error.message);
   }
 
-  cargarRequestTracking();
+  if (canAccess('vencimientos')) cargarRequestTracking();
 }
 
 // ==========================================
@@ -2486,6 +2516,7 @@ async function actualizarEstadoTracking(requestId, nuevoEstado) {
 // ==========================================
 async function registrarMovimiento(e) {
   e.preventDefault();
+  if (!canAccess('movimientos')) return;
   const prodId = document.getElementById('mov-producto').value;
   const tipo = document.getElementById('mov-tipo').value;
   const cantidad = Number(document.getElementById('mov-cantidad').value);
@@ -2533,7 +2564,7 @@ async function renderizarMovimientos(movimientos) {
 }
 
 function switchTab(tabId) {
-  if (tabId === 'reportes' && !inventoryReports.canOpen()) return;
+  if (tabId !== 'no-access' && !canAccess(tabId)) return;
   document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   
@@ -2542,10 +2573,11 @@ function switchTab(tabId) {
 
   if (tabId === 'tools') toolAssets.refresh();
   if (tabId === 'reportes') inventoryReports.open();
-  if (window.event?.currentTarget?.classList) window.event.currentTarget.classList.add('active');
+  if (tabId === 'management') management.open();
+  document.querySelector(`.nav-btn[data-access="${tabId}"]`)?.classList.add('active');
 }
 
-function openModal() { document.getElementById('modal-product').classList.add('open'); }
+function openModal() { if (!canAccess('inventario')) return; document.getElementById('modal-product').classList.add('open'); }
 function closeModal() { 
   document.getElementById('modal-product').classList.remove('open'); 
   productoEditandoId = null;
@@ -2641,6 +2673,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     button.textContent = 'View documentation';
     button.setAttribute('aria-label', 'View documentation for ' + item.tool + ' assigned to ' + item.person);
     button.onclick = async () => {
+      if (!canAccess('tools.assignments')) return;
       resetViewer();
       const serial = viewerRequest;
       viewer.showModal();
@@ -2894,7 +2927,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   }
 
   async function request(params, successMessage, form, rpcName = 'tool_assets') {
-    if (busy || !usuarioActual) return;
+    const access = rpcName === 'retire_shop_units' || rpcName === 'set_tool_accounting'
+      ? 'tools.inventory' : params.p_action === 'return' ? 'tools.assignments'
+      : params.p_action ? 'tools.entry' : 'tools';
+    if (busy || !canAccess(access)) return;
     const owner = usuarioActual;
     busy = true;
     updateControls();
@@ -2928,6 +2964,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   function submit(action, tool, person, quantity, form) {
     tool = tool.trim();
     person = person.trim();
+    if (!canAccess(action === 'return' ? 'tools.assignments' : 'tools.entry')) return;
     if (!tool || (action !== 'receive' && !person)) {
       status.textContent = 'Enter the required names.';
       return;
@@ -3001,7 +3038,7 @@ async function refreshInventoryArea(area) {
 
 document.addEventListener('click', async event => {
   const button = event.target.closest('button[data-refresh]');
-  if (!button || button.disabled || button.dataset.refresh === 'tools' || !usuarioActual) return;
+  if (!button || button.disabled || button.dataset.refresh === 'tools' || !canAccess(button.dataset.refresh)) return;
   const buttons = button.closest('.tab-content').querySelectorAll('[data-refresh]');
   buttons.forEach(control => { control.disabled = true; });
   button.textContent = 'Updating…';
@@ -3056,7 +3093,7 @@ const inventoryReports = (() => {
   let operation = null;
 
   function canOpen() {
-    return ['ADMIN', 'SUPERADMIN'].includes(usuarioActual?.rol);
+    return canAccess('reportes');
   }
 
   function setBusy(value) {
@@ -3745,3 +3782,268 @@ vehicleTrackingDialog.addEventListener('close', () => {
   vehicleRouteEndpoints = null;
   vehicleRoutePoints.clear();
 });
+
+const inventorySections = {
+  dashboard: 'Dashboard', inventario: 'Materials', tools: 'Tool Assets',
+  'tools.entry': 'Receive and assign tools', 'tools.inventory': 'Tool inventory',
+  'tools.assignments': 'Active assignments and returns', movil: 'Delivery Cart',
+  compras: 'Purchases', salidas: 'Deliveries', obras: 'Job Sites',
+  contratistas: 'Contractors', proveedores: 'Suppliers', vencimientos: 'Request Tracking',
+  movimientos: 'Stock Ledger', etiquetas: 'Material Requests', reportes: 'Reports'
+};
+const adminSections = new Set(['inventario', 'obras', 'contratistas', 'proveedores', 'movimientos', 'reportes']);
+const toolSections = ['tools.entry', 'tools.inventory', 'tools.assignments'];
+let inventoryAccess = null;
+let accessRequest = 0;
+
+function canAccess(section) {
+  if (!inventoryAccess) return false;
+  if (section === 'management') return inventoryAccess.superadmin;
+  return inventoryAccess.permissions.includes(section) &&
+    (!section.startsWith('tools.') || inventoryAccess.permissions.includes('tools')) &&
+    (section !== 'tools' || toolSections.some(key => inventoryAccess.permissions.includes(key)));
+}
+
+function permissionsRPC(action, target = null, permissions = null) {
+  return _supabase.rpc('inventory_management', {
+    p_email: usuarioActual.email, p_password: usuarioActual.password,
+    p_action: action, p_target: target, p_permissions: permissions
+  });
+}
+
+function fallbackTab() {
+  return Object.keys(inventorySections).find(key => !key.includes('.') && canAccess(key)) ||
+    (canAccess('management') ? 'management' : 'no-access');
+}
+
+function applyInventoryAccess() {
+  document.querySelectorAll('[data-access]').forEach(el => { el.hidden = !canAccess(el.dataset.access); });
+  const active = document.querySelector('.tab-content.active');
+  if (!active || !canAccess(active.id.slice(4))) switchTab(fallbackTab());
+}
+
+async function refreshAccess() {
+  if (!usuarioActual) return;
+  const owner = usuarioActual;
+  const request = ++accessRequest;
+  const {data, error} = await permissionsRPC('self');
+  if (owner !== usuarioActual || request !== accessRequest) return;
+  const next = !error && Array.isArray(data?.permissions) ? data : null;
+  if (JSON.stringify(next) === JSON.stringify(inventoryAccess)) return;
+  inventoryAccess = next;
+  if (!canAccess('tools')) toolAssets.clear();
+  if (!canAccess('reportes')) inventoryReports.clear();
+  if (!canAccess('management')) management.clear();
+  document.getElementById('access-status').textContent = next
+    ? 'No sections are enabled for your account.'
+    : 'Permissions are unavailable. Check the connection and the Management migration.';
+  applyInventoryAccess();
+  if (next) {
+    cargarDatos();
+    if (document.getElementById('tab-tools').classList.contains('active')) toolAssets.refresh();
+  }
+}
+
+const management = (() => {
+  const groups = {
+    Overview: ['dashboard', 'reportes'],
+    Inventory: ['inventario', 'tools', 'movimientos'],
+    Operations: ['movil', 'compras', 'salidas', 'etiquetas', 'vencimientos'],
+    Directory: ['obras', 'contratistas', 'proveedores']
+  };
+  const get = id => document.getElementById('management-' + id);
+  const status = get('status');
+  const search = get('search');
+  let users = [];
+  let selected = null;
+  let module = 'dashboard';
+  let draft = new Set();
+  let busy = false;
+  let request = 0;
+
+  function roleName(role) {
+    return ({ADMIN: 'Administrator', SUPERADMIN: 'SuperAdmin', GERENTE: 'Site Manager'})[role] || role;
+  }
+
+  function renderDirectory() {
+    const query = search.value.trim().toLowerCase();
+    const matching = users.filter(user =>
+      [user.name, user.email, roleName(user.role)].some(value => String(value ?? '').toLowerCase().includes(query)));
+    get('count').textContent = matching.length + (matching.length === 1 ? ' user' : ' users');
+    const rows = matching.map(user => {
+      const row = document.createElement('tr');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'management-user';
+      button.disabled = busy;
+      const avatar = document.createElement('span');
+      avatar.className = 'management-avatar';
+      avatar.setAttribute('aria-hidden', 'true');
+      avatar.textContent = (user.name || user.email).trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+      button.append(avatar, user.name || user.email);
+      button.onclick = () => {
+        selected = user;
+        module = 'dashboard';
+        draft = new Set(user.permissions);
+        status.textContent = '';
+        render();
+        get('back').focus();
+      };
+      row.insertCell().append(button);
+      row.insertCell().textContent = user.email;
+      row.insertCell().textContent = roleName(user.role);
+      return row;
+    });
+    if (!rows.length && !busy) {
+      const row = document.createElement('tr');
+      const cell = row.insertCell();
+      cell.colSpan = 3;
+      cell.textContent = query ? 'No matching users.' : 'No users to display.';
+      rows.push(row);
+    }
+    get('users').replaceChildren(...rows);
+  }
+
+  function permissionRow(key, title, restricted) {
+    const label = document.createElement('label');
+    label.className = 'management-permission';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('role', 'switch');
+    input.checked = draft.has(key);
+    input.disabled = restricted;
+    input.id = 'management-permission-' + key;
+    input.onchange = () => {
+      if (input.checked) draft.add(key);
+      else draft.delete(key);
+      status.textContent = '';
+      renderEditor();
+      document.getElementById(input.id)?.focus();
+    };
+    label.append(input, title);
+    return label;
+  }
+
+  function renderEditor() {
+    const locked = busy || selected.superadmin;
+    const roleRestricted = adminSections.has(module) && selected.role !== 'ADMIN' && !selected.superadmin;
+    get('name').textContent = selected.name || selected.email;
+    get('role').textContent = selected.email + ' · ' + roleName(selected.role);
+    get('module-name').textContent = inventorySections[module] + ' permissions';
+    get('permissions').disabled = locked;
+    get('save').hidden = selected.superadmin;
+    get('save').disabled = locked;
+    get('back').disabled = busy;
+    const groupsList = Object.entries(groups).map(([category, keys]) => {
+      const section = document.createElement('div');
+      const heading = document.createElement('h5');
+      heading.textContent = category;
+      section.append(heading);
+      for (const key of keys) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'management-module';
+        button.textContent = inventorySections[key];
+        button.dataset.module = key;
+        if (key === module) button.setAttribute('aria-current', 'true');
+        button.disabled = busy;
+        button.onclick = () => {
+          module = key;
+          renderEditor();
+          get('modules').querySelector('[aria-current]').focus();
+        };
+        section.append(button);
+      }
+      return section;
+    });
+    get('modules').replaceChildren(...groupsList);
+    const options = [permissionRow(module, 'Enable access', roleRestricted)];
+    if (selected.superadmin || roleRestricted || module === 'tools') {
+      const note = document.createElement('p');
+      note.textContent = selected.superadmin ? 'SuperAdmin has full access.' :
+        roleRestricted ? 'This module requires the Administrator role.' :
+        'Choose the Tool Assets sections this user can access.';
+      options.push(note);
+    }
+    if (module === 'tools') {
+      options.push(...toolSections.map(key => permissionRow(key, inventorySections[key], !draft.has('tools'))));
+    }
+    get('options').replaceChildren(...options);
+  }
+
+  function render() {
+    get('directory').hidden = Boolean(selected);
+    get('form').hidden = !selected;
+    get('refresh').hidden = Boolean(selected);
+    get('refresh').disabled = busy;
+    if (selected) renderEditor();
+    else renderDirectory();
+  }
+
+  async function open() {
+    if (!canAccess('management') || busy || selected) return;
+    const current = ++request;
+    busy = true;
+    status.textContent = 'Loading users…';
+    render();
+    const {data, error} = await permissionsRPC('list');
+    if (current !== request) return;
+    busy = false;
+    if (!error) users = Array.isArray(data) ? data : [];
+    status.textContent = error?.message || '';
+    render();
+  }
+
+  function clear() {
+    request++;
+    users = [];
+    selected = null;
+    draft.clear();
+    busy = false;
+    search.value = '';
+    status.textContent = '';
+    render();
+  }
+
+  search.oninput = renderDirectory;
+  get('refresh').onclick = open;
+  get('back').onclick = () => {
+    const changed = draft.size !== selected.permissions.length || selected.permissions.some(key => !draft.has(key));
+    if (changed && !confirm('Discard unsaved changes?')) return;
+    selected = null;
+    draft.clear();
+    status.textContent = '';
+    render();
+    search.focus();
+  };
+
+  get('form').onsubmit = async event => {
+    event.preventDefault();
+    if (!canAccess('management') || busy || !selected || selected.superadmin) return;
+    const permissions = [...draft].filter(key => draft.has('tools') || !toolSections.includes(key));
+    if (draft.has('tools') && !toolSections.some(key => draft.has(key))) {
+      module = 'tools';
+      renderEditor();
+      status.textContent = 'Select at least one Tool Assets section.';
+      return;
+    }
+    const current = ++request;
+    busy = true;
+    status.textContent = 'Saving permissions…';
+    renderEditor();
+    const {data, error} = await permissionsRPC('save', selected.email, permissions);
+    if (current !== request) return;
+    busy = false;
+    if (!error) {
+      Object.assign(selected, data);
+      draft = new Set(selected.permissions);
+    }
+    status.textContent = error?.message || 'Permissions saved.';
+    renderEditor();
+  };
+
+  return {open, clear};
+})();
+
+window.addEventListener('focus', refreshAccess);
+setInterval(() => { if (!document.hidden) refreshAccess(); }, 30000);
