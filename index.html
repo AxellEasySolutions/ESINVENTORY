@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Easy Solutions - Inventory Management</title>
-  <link rel="stylesheet" href="styles.css?v=inventory-material-delivery-1">
+  <link rel="stylesheet" href="styles.css?v=inventory-management-2">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
 <style>
@@ -122,7 +122,7 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
         </div>
       </div>
 
-      <button class="btn-primary" id="btn-nuevo-prod-header" onclick="openModal()"><i data-lucide="plus"></i> New Product</button>
+      <button class="btn-primary" id="btn-nuevo-prod-header" data-access="inventario" onclick="openModal()"><i data-lucide="plus"></i> New Product</button>
     </div>
   </header>
 
@@ -131,19 +131,20 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
     <aside class="sidebar" id="inventory-sidebar">
       <button class="rail-collapse" type="button" aria-controls="inventory-sidebar"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg><span>Collapse</span></button>
       <nav class="menu" aria-label="Inventory navigation">
-        <button class="nav-btn active" data-role="ALL" onclick="switchTab('dashboard')" title="Dashboard / Inventory"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>Dashboard</span></button>
-        <button class="nav-btn" data-role="ADMIN" onclick="switchTab('inventario')" title="Materials / Products"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/></svg><span>Materials</span></button>
-        <button class="nav-btn" data-role="ALL" onclick="switchTab('tools')" title="Tool Assets"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/></svg><span>Tool Assets</span></button>
-        <button class="nav-btn" data-role="ALL" onclick="switchTab('movil')" title="Delivery Cart"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a4 4 0 0 1-8 0"/><path d="M3.103 6.034h17.794"/><path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z"/></svg><span>Delivery Cart</span></button>
-        <button class="nav-btn" data-role="ALL" onclick="switchTab('compras')" title="Purchases"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg><span>Purchases</span></button>
-        <button class="nav-btn" data-role="ALL" onclick="switchTab('salidas')" title="Deliveries"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg><span>Deliveries</span></button>
-        <button class="nav-btn" data-role="ADMIN" onclick="switchTab('obras')" title="Projects / Job Sites"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Job Sites</span></button>
-        <button class="nav-btn" data-role="ADMIN" onclick="switchTab('contratistas')" title="Contractors"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 10V5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5"/><path d="M14 6a6 6 0 0 1 6 6v3"/><path d="M4 15v-3a6 6 0 0 1 6-6"/><rect x="2" y="15" width="20" height="4" rx="1"/></svg><span>Contractors</span></button>
-        <button class="nav-btn" data-role="ADMIN" onclick="switchTab('proveedores')" title="Suppliers"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12h4"/><path d="M10 8h4"/><path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/></svg><span>Suppliers</span></button>
-        <button class="nav-btn" data-role="ALL" onclick="switchTab('vencimientos')" title="Request Tracking"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg><span>Request Tracking</span></button>
-        <button class="nav-btn" data-role="ADMIN" onclick="switchTab('movimientos')" title="Stock Ledger"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg><span>Stock Ledger</span></button>
-        <button class="nav-btn" data-role="ALL" onclick="switchTab('etiquetas')" title="Material Requests"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg><span>Material Requests</span></button>
-        <button class="nav-btn" data-role="ADMIN" onclick="switchTab('reportes')" title="Reports"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>Reports</span></button>
+        <button class="nav-btn active" data-role="ALL" data-access="dashboard" onclick="switchTab('dashboard')" title="Dashboard / Inventory"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>Dashboard</span></button>
+        <button class="nav-btn" data-role="ADMIN" data-access="inventario" onclick="switchTab('inventario')" title="Materials / Products"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/></svg><span>Materials</span></button>
+        <button class="nav-btn" data-role="ALL" data-access="tools" onclick="switchTab('tools')" title="Tool Assets"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/></svg><span>Tool Assets</span></button>
+        <button class="nav-btn" data-role="ALL" data-access="movil" onclick="switchTab('movil')" title="Delivery Cart"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a4 4 0 0 1-8 0"/><path d="M3.103 6.034h17.794"/><path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z"/></svg><span>Delivery Cart</span></button>
+        <button class="nav-btn" data-role="ALL" data-access="compras" onclick="switchTab('compras')" title="Purchases"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg><span>Purchases</span></button>
+        <button class="nav-btn" data-role="ALL" data-access="salidas" onclick="switchTab('salidas')" title="Deliveries"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg><span>Deliveries</span></button>
+        <button class="nav-btn" data-role="ADMIN" data-access="obras" onclick="switchTab('obras')" title="Projects / Job Sites"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Job Sites</span></button>
+        <button class="nav-btn" data-role="ADMIN" data-access="contratistas" onclick="switchTab('contratistas')" title="Contractors"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 10V5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5"/><path d="M14 6a6 6 0 0 1 6 6v3"/><path d="M4 15v-3a6 6 0 0 1 6-6"/><rect x="2" y="15" width="20" height="4" rx="1"/></svg><span>Contractors</span></button>
+        <button class="nav-btn" data-role="ADMIN" data-access="proveedores" onclick="switchTab('proveedores')" title="Suppliers"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12h4"/><path d="M10 8h4"/><path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/></svg><span>Suppliers</span></button>
+        <button class="nav-btn" data-role="ALL" data-access="vencimientos" onclick="switchTab('vencimientos')" title="Request Tracking"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg><span>Request Tracking</span></button>
+        <button class="nav-btn" data-role="ADMIN" data-access="movimientos" onclick="switchTab('movimientos')" title="Stock Ledger"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg><span>Stock Ledger</span></button>
+        <button class="nav-btn" data-role="ALL" data-access="etiquetas" onclick="switchTab('etiquetas')" title="Material Requests"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg><span>Material Requests</span></button>
+        <button class="nav-btn" data-role="ADMIN" data-access="reportes" onclick="switchTab('reportes')" title="Reports"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>Reports</span></button>
+        <button class="nav-btn" type="button" data-access="management" onclick="switchTab('management')" title="Management" hidden><i data-lucide="shield-check"></i><span>Management</span></button>
       </nav>
 
       <div class="sidebar-footer">
@@ -153,8 +154,8 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
 
     <main class="main">
 
-      <section id="tab-tools" class="tab-content">
-        <div class="data-section tool-entry"><h3 class="tool-panel-title refresh-title"><i data-lucide="wrench"></i>Tool Assets<button type="button" class="section-refresh no-print" data-refresh="tools">Refresh</button></h3>
+      <section id="tab-tools" class="tab-content"><p id="tools-status" role="status" aria-live="polite"></p>
+        <div class="data-section tool-entry" data-access="tools.entry"><h3 class="tool-panel-title refresh-title"><i data-lucide="wrench"></i>Tool Assets<button type="button" class="section-refresh no-print" data-refresh="tools">Refresh</button></h3>
           <div class="data-section-body">
           <form id="tools-receive"><h4>Receive tools</h4>
             <div class="tool-row">
@@ -173,13 +174,13 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
             <button class="btn-primary">Assign to person</button>
           </div>
           </form>
-            <p id="tools-status" role="status" aria-live="polite"></p>
+
           </div>
         </div>
-        <div class="data-section"><div class="tool-heading"><h3 class="tool-panel-title"><i data-lucide="package"></i>Tool inventory</h3><button type="button" id="tools-refresh" class="no-print" data-refresh="tools">Refresh</button></div>
+        <div class="data-section" data-access="tools.inventory"><div class="tool-heading"><h3 class="tool-panel-title"><i data-lucide="package"></i>Tool inventory</h3><button type="button" id="tools-refresh" class="no-print" data-refresh="tools">Refresh</button></div>
           <div class="data-section-body tool-scroll"><div id="tools-valuation" data-accounting hidden aria-live="polite"><strong id="tools-valuation-label"></strong> <span id="tools-valuation-value"></span><small id="tools-valuation-note"></small></div><table class="custom-table"><thead><tr><th>Material code</th><th>Tool</th><th>Total owned</th><th>In shop</th><th>Assigned</th><th id="tools-price" hidden>Unit price (USD)</th><th id="tools-actions" hidden>Actions</th></tr></thead><tbody id="tools-inventory"></tbody></table></div>
         </div>
-        <div class="data-section"><h3 class="tool-panel-title refresh-title"><i data-lucide="users"></i>Active assignments<button type="button" class="section-refresh no-print" data-refresh="tools">Refresh</button></h3>
+        <div class="data-section" data-access="tools.assignments"><h3 class="tool-panel-title refresh-title"><i data-lucide="users"></i>Active assignments<button type="button" class="section-refresh no-print" data-refresh="tools">Refresh</button></h3>
           <div class="data-section-body tool-scroll"><table class="custom-table"><thead><tr><th>Person</th><th>Tool</th><th>Units held</th><th>Assigned at</th><th>Return to shop</th><th>Documentation</th></tr></thead><tbody id="tools-held"></tbody></table></div>
         </div>
       </section>
@@ -239,35 +240,35 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
         </div>
 
         <div class="quick-access-grid">
-          <button class="quick-btn" data-role="ADMIN" onclick="switchTab('inventario')">
+          <button class="quick-btn" data-role="ADMIN" data-access="inventario" onclick="switchTab('inventario')">
             <div>
               <strong>Materials</strong>
               <span>View stock levels</span>
             </div>
             <i data-lucide="chevron-right"></i>
           </button>
-          <button class="quick-btn" onclick="switchTab('compras')">
+          <button class="quick-btn" data-access="compras" onclick="switchTab('compras')">
             <div>
               <strong>Record receipt</strong>
               <span>Purchase / receiving</span>
             </div>
             <i data-lucide="chevron-right"></i>
           </button>
-          <button class="quick-btn" onclick="switchTab('salidas')">
+          <button class="quick-btn" data-access="salidas" onclick="switchTab('salidas')">
             <div>
               <strong>Record delivery</strong>
               <span>Deliver to job site</span>
             </div>
             <i data-lucide="chevron-right"></i>
           </button>
-          <button class="quick-btn" data-role="ADMIN" onclick="switchTab('obras')">
+          <button class="quick-btn" data-role="ADMIN" data-access="obras" onclick="switchTab('obras')">
             <div>
               <strong>Job Sites</strong>
               <span>Usage by project</span>
             </div>
             <i data-lucide="chevron-right"></i>
           </button>
-          <button class="quick-btn" data-role="ADMIN" onclick="switchTab('reportes')">
+          <button class="quick-btn" data-role="ADMIN" data-access="reportes" onclick="switchTab('reportes')">
             <div>
               <strong>Reports</strong>
               <span>Inventory and Stock Ledger</span>
@@ -284,7 +285,7 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
                   <h3>Stock by Category</h3>
                   <p>Distribution of recorded units</p>
                 </div>
-                <button class="btn-link" data-role="ADMIN" onclick="switchTab('inventario')">View Materials</button>
+                <button class="btn-link" data-role="ADMIN" data-access="inventario" onclick="switchTab('inventario')">View Materials</button>
               </div>
               <div id="dash-categories" class="categories-bars"></div>
             </div>
@@ -295,7 +296,7 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
                   <h3>Recent Transactions</h3>
                   <p>Issues and returns from job sites</p>
                 </div>
-                <button class="btn-link" onclick="switchTab('salidas')">View History</button>
+                <button class="btn-link" data-access="salidas" onclick="switchTab('salidas')">View History</button>
               </div>
               <div id="dash-movements" class="movements-list"></div>
             </div>
@@ -319,7 +320,7 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
                   <h3>Active Job Sites</h3>
                   <p>Cumulative usage by project</p>
                 </div>
-                <button class="btn-link" data-role="ADMIN" onclick="switchTab('obras')">Manage Job Sites</button>
+                <button class="btn-link" data-role="ADMIN" data-access="obras" onclick="switchTab('obras')">Manage Job Sites</button>
               </div>
               <div id="dash-works" class="works-list"></div>
             </div>
@@ -1235,6 +1236,42 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
         </div>
       </section>
 
+      <section id="tab-no-access" class="tab-content">
+        <div class="data-section"><h3>Inventory access</h3><div class="data-section-body"><p id="access-status" role="status"></p></div></div>
+      </section>
+      <section id="tab-management" class="tab-content">
+        <div class="data-section management-panel">
+          <h3 class="refresh-title"><span><i data-lucide="users"></i> Users</span><button id="management-refresh" class="section-refresh" type="button">Refresh users</button></h3>
+          <div class="data-section-body">
+            <div id="management-directory">
+              <div class="management-toolbar">
+                <span id="management-count" aria-live="polite"></span>
+                <label class="management-search"><i data-lucide="search"></i><input id="management-search" type="search" aria-label="Search users" placeholder="Quick search"></label>
+              </div>
+              <div class="management-table-wrap"><table class="custom-table">
+                <thead><tr><th scope="col">User</th><th scope="col">Email</th><th scope="col">Role</th></tr></thead>
+                <tbody id="management-users"></tbody>
+              </table></div>
+            </div>
+            <form id="management-form" hidden>
+              <div class="management-toolbar management-editor-header">
+                <button id="management-back" class="btn-link" type="button">← All users</button>
+                <div class="management-identity"><h4 id="management-name"></h4><p id="management-role"></p></div>
+                <button id="management-save" class="btn-primary" type="submit">Save permissions</button>
+              </div>
+              <div class="management-editor">
+                <nav id="management-modules" aria-label="Permission modules"></nav>
+                <fieldset id="management-permissions">
+                  <legend id="management-module-name"></legend>
+                  <div id="management-options"></div>
+                </fieldset>
+              </div>
+            </form>
+            <p id="management-status" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </section>
+
       <section id="tab-reportes" class="tab-content" data-role="ADMIN">
         <div class="data-section report-panel">
           <h3>Reports</h3>
@@ -1409,7 +1446,7 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
     <button type="button" class="section-refresh" id="vehicle-tracking-center" disabled>Center on truck</button>
   </div>
 </dialog>
-<script src="app.js?v=inventory-material-delivery-1"></script>
+<script src="app.js?v=inventory-management-2"></script>
 </body>
 </html>
 
