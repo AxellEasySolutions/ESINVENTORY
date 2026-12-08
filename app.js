@@ -419,7 +419,7 @@ function mostrarNotificacionFlotante(req) {
         <span style="font-size: 0.7rem; color: var(--text-muted);">${new Date().toLocaleTimeString('en-US', {hour: '2-digit', minute:'2-digit'})}</span>
       </div>
       <p style="font-size: 0.78rem; margin: 0; color: var(--text-muted); line-height: 1.3;">
-        <b>${req.created_by || 'WFH'}</b> submitted request <b>${req.numero_orden || ''}</b> for <b>${req.obra_destino}</b>.
+        <b>${escaparHTMLCompra(req.created_by || 'WFH')}</b> submitted request <b>${escaparHTMLCompra(req.numero_orden || '')}</b> for <b>${escaparHTMLCompra(req.obra_destino)}</b>.
       </p>
       <button onclick="irARequests('${toastId}')" style="background: none; border: none; color: var(--primary-blue); font-size: 0.75rem; font-weight: 700; padding: 0; margin-top: 6px; cursor: pointer; text-decoration: underline;">
         View Request Details
@@ -526,11 +526,11 @@ function renderizarDashboard(productos, movimientos, obras, salidasRecientes) {
       dashWorksContainer.innerHTML = obrasActivas.slice(0, 5).map(o => `
         <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.5rem 0; border-bottom:1px solid var(--sidebar-border)">
           <div>
-            <strong style="font-size:0.85rem; color:var(--text-dark);">${o.direccion || o.nombre}</strong>
-            <div style="font-size:0.72rem; color:var(--text-muted);">${o.subdivision && o.subdivision !== 'N/A' ? o.subdivision : ''} ${o.county && o.county !== 'N/A' ? '• ' + o.county : ''}</div>
+            <strong style="font-size:0.85rem; color:var(--text-dark);">${escaparHTMLCompra(o.direccion || o.nombre)}</strong>
+            <div style="font-size:0.72rem; color:var(--text-muted);">${escaparHTMLCompra(o.subdivision && o.subdivision !== 'N/A' ? o.subdivision : '')} ${escaparHTMLCompra(o.county && o.county !== 'N/A' ? '• ' + o.county : '')}</div>
           </div>
           <div>
-            <span class="badge badge-in">${englishUIValue(o.estado || 'Activa')}</span>
+            <span class="badge badge-in">${escaparHTMLCompra(englishUIValue(o.estado || 'Activa'))}</span>
           </div>
         </div>
       `).join('');
@@ -583,8 +583,8 @@ function renderizarDashboard(productos, movimientos, obras, salidasRecientes) {
         return `
           <div class="cat-row">
             <div class="cat-labels">
-              <strong>${englishUIValue(cat)}</strong>
-              <span style="color: var(--text-muted);">${cant} units</span>
+              <strong>${escaparHTMLCompra(englishUIValue(cat))}</strong>
+              <span style="color: var(--text-muted);">${escaparHTMLCompra(cant)} units</span>
             </div>
             <div class="cat-bar-bg">
               <div class="cat-bar-fill" style="width: ${pct}%;"></div>
@@ -607,12 +607,12 @@ function renderizarDashboard(productos, movimientos, obras, salidasRecientes) {
       alertContainer.innerHTML = todasAlertas.map(p => `
         <div class="alert-item" style="display: flex; justify-content: space-between; align-items: center; padding: 0.6rem 0; border-bottom: 1px solid var(--sidebar-border); gap: 1rem;">
           <div>
-            <div style="font-size:0.85rem; font-weight:700; color: var(--text-dark);">${p.nombre}</div>
+            <div style="font-size:0.85rem; font-weight:700; color: var(--text-dark);">${escaparHTMLCompra(p.nombre)}</div>
             <div style="font-size:0.72rem; color:var(--text-muted);">Main Warehouse</div>
           </div>
           <div style="text-align:right; flex-shrink: 0;">
-            <div style="font-size:0.85rem; color:#ef4444; font-weight:700;">${p.stock_actual} unit</div>
-            <div style="font-size:0.68rem; color:var(--text-muted);">Min. ${p.stock_minimo}</div>
+            <div style="font-size:0.85rem; color:#ef4444; font-weight:700;">${escaparHTMLCompra(p.stock_actual)} unit</div>
+            <div style="font-size:0.68rem; color:var(--text-muted);">Min. ${escaparHTMLCompra(p.stock_minimo)}</div>
           </div>
         </div>
       `).join('');
@@ -628,11 +628,11 @@ function renderizarDashboard(productos, movimientos, obras, salidasRecientes) {
         <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.5rem 0; border-bottom:1px solid var(--sidebar-border)">
           <div>
             <span class="badge badge-out">SALIDA</span>
-            <strong style="font-size:0.85rem; margin-left:0.3rem;">${s.productos?.nombre || 'Material'}</strong>
-            <div style="font-size:0.72rem; color:var(--text-muted);">Entrega a: ${s.obra_destino || 'Obra'} (Recibe: ${s.solicitante || 'N/A'})</div>
+            <strong style="font-size:0.85rem; margin-left:0.3rem;">${escaparHTMLCompra(s.productos?.nombre || 'Material')}</strong>
+            <div style="font-size:0.72rem; color:var(--text-muted);">Entrega a: ${escaparHTMLCompra(s.obra_destino || 'Obra')} (Recibe: ${escaparHTMLCompra(s.solicitante || 'N/A')})</div>
           </div>
           <div style="text-align:right; flex-shrink:0;">
-            <div style="font-size:0.85rem; font-weight:700; color:#ef4444;">- ${s.cantidad} units</div>
+            <div style="font-size:0.85rem; font-weight:700; color:#ef4444;">- ${escaparHTMLCompra(s.cantidad)} units</div>
             <div style="font-size:0.68rem; color:var(--text-muted);">${new Date(s.fecha).toLocaleDateString('en-US')}</div>
           </div>
         </div>
@@ -653,13 +653,13 @@ function renderizarTablaInventario(productos) {
   }
   tbody.innerHTML = productos.map(p => `
     <tr>
-      <td><b>${p.sku || ''}</b></td>
-      <td>${p.nombre || ''}</td>
-      <td>${p.categoria || ''}</td>
-      <td style="color:${p.stock_actual <= p.stock_minimo ? 'red' : 'inherit'}; font-weight:bold;">${p.stock_actual ?? 0}</td>
-      <td>${p.unidad_medida || '—'}</td>
+      <td><b>${escaparHTMLCompra(p.sku || '')}</b></td>
+      <td>${escaparHTMLCompra(p.nombre || '')}</td>
+      <td>${escaparHTMLCompra(p.categoria || '')}</td>
+      <td style="color:${p.stock_actual <= p.stock_minimo ? 'red' : 'inherit'}; font-weight:bold;">${escaparHTMLCompra(p.stock_actual ?? 0)}</td>
+      <td>${escaparHTMLCompra(p.unidad_medida || '—')}</td>
       <td>$${Number(p.costo_unitario || 0).toFixed(2)}</td>
-      <td><span style="font-size:0.8rem; color:var(--text-muted);">${englishUIValue(p.updated_by || 'Sistema')}</span></td>
+      <td><span style="font-size:0.8rem; color:var(--text-muted);">${escaparHTMLCompra(englishUIValue(p.updated_by || 'Sistema'))}</span></td>
       <td>
         <button onclick="prepararEdicionProducto('${p.id}')" style="color:var(--primary-blue); border:none; background:none; cursor:pointer; font-weight:600; margin-right: 0.5rem;">Edit</button>
         <button onclick="eliminarProducto('${p.id}')" style="color:#ef4444; border:none; background:none; cursor:pointer; font-weight:600;">Remove</button>
@@ -1390,7 +1390,7 @@ function mostrarVistaCantidadDevolucion() {
   }
   const unit = devolucionOrigenActual?.productos?.unidad_medida || 'units';
   v.style.color = 'var(--primary-blue)';
-  v.textContent = `${valor} = ${cantidad.toLocaleString('en-US', {maximumFractionDigits:3})} ${unidad}`;
+  v.textContent = `${valor} = ${cantidad.toLocaleString('en-US', {maximumFractionDigits:3})} ${unit}`;
 }
 
 async function cargarSalidasParaDevolucion() {
