@@ -753,6 +753,21 @@ function poblarSelectProductos(productos) {
   if (selectSalida) replaceInventoryOptions(selectSalida, optionsSoloDisponibles);
   if (selectCesta) replaceInventoryOptions(selectCesta, optionsSoloDisponibles);
   if (selectReq) replaceInventoryOptions(selectReq, optionsSoloDisponibles);
+  const external = document.getElementById('external-select');
+  if (external) {
+    const previous = external.value;
+    external.options.length = 2;
+    for (const product of prodOrdenados) {
+      if (Number(product.stock_actual) <= 0) {
+        const option = new Option('* ' + product.nombre + (product.sku ? ' — ' + product.sku : ''), product.id);
+        option.dataset.name = product.nombre;
+        external.add(option);
+      }
+    }
+    external.value = previous;
+    if (!external.value) external.selectedIndex = 0;
+    toggleExternalName(false);
+  }
 }
 
 function poblarSelectObras(obras) {
@@ -1621,9 +1636,9 @@ function renderizarCesta(numeroOrden = cestaNumeroOrdenActual) {
 
     return `
       <tr id="cesta-row-${idx}" style="transition: all 0.2s ease; ${estaListo ? 'opacity:0.5; text-decoration:line-through; background-color:#f1f5f9;' : ''}">
-        <td><b>${item.sku}</b></td>
-        <td>${item.nombre}</td>
-        <td>${englishUIValue(item.categoria)}</td>
+        <td><b>${requestText(item.sku)}</b></td>
+        <td>${requestText(item.nombre)}</td>
+        <td>${requestText(englishUIValue(item.categoria))}</td>
         <td style="text-align:center; font-weight:bold; font-size:1rem;">${item.cantidad}</td>
         <td class="no-print" style="text-align:center;">
           <div style="display:inline-flex; align-items:center; gap:0.75rem; justify-content:center;">
@@ -1961,6 +1976,45 @@ async function eliminarProveedor(id) {
 // ==========================================
 // 11. MÓDULO REQUESTS / SOLICITUDES CON CONSECUTIVO SEGURO
 // ==========================================
+function toggleExternalName(focus = true) {
+  const input = document.getElementById('external-name');
+  input.hidden = document.getElementById('external-select').value !== 'custom';
+  if (focus && !input.hidden) input.focus();
+}
+
+function addExternalMaterial() {
+  if (!canAccess('etiquetas') || materialRequestSubmitting) return;
+  const select = document.getElementById('external-select');
+  const input = document.getElementById('external-name');
+  const qty = document.getElementById('external-qty');
+  const name = (select.value === 'custom' ? input.value : select.selectedOptions[0]?.dataset.name || '').trim();
+  if (!name || name.length > 160) return alert('Select or enter a material (up to 160 characters).');
+  if (!qty.reportValidity()) return;
+  const existing = listaRequestTemp.find(row => row.external_name?.toLowerCase() === name.toLowerCase());
+  const total = (existing?.cantidad || 0) + qty.valueAsNumber;
+  if (total > 2147483647) return alert('Quantity is too large.');
+  if (existing) existing.cantidad = total;
+  else listaRequestTemp.push({ producto_id: null, external_name: name, sku: '—', nombre: '* ' + name,
+    categoria: 'External purchase', cantidad: total });
+  select.selectedIndex = 0;
+  input.value = qty.value = '';
+  toggleExternalName(false);
+  renderizarTablaRequestTemp();
+}
+
+function requestText(value) {
+  const span = document.createElement('span');
+  span.textContent = value ?? '';
+  return span.innerHTML;
+}
+
+function requestSummary(items) {
+  return items.map(i => {
+    const label = i.external_name ? '* ' + i.external_name + ' (External purchase)' : i.productos?.nombre || 'Product';
+    return requestText(label) + ': <b>' + requestText(i.cantidad) + ' units</b>';
+  }).join('<br>') || 'No items';
+}
+
 function agregarItemRequest() {
   const select = document.getElementById('req-producto-select');
   const prodId = select.value;
@@ -2010,9 +2064,9 @@ function renderizarTablaRequestTemp() {
 
   tbody.innerHTML = listaRequestTemp.map((item, idx) => `
     <tr>
-      <td><b>${item.sku}</b></td>
-      <td>${item.nombre}</td>
-      <td>${englishUIValue(item.categoria)}</td>
+      <td><b>${requestText(item.sku)}</b></td>
+      <td>${requestText(item.nombre)}</td>
+      <td>${requestText(englishUIValue(item.categoria))}</td>
       <td style="text-align:center; font-weight:bold;">${item.cantidad}</td>
       <td style="text-align:center;">
         <button onclick="removerItemRequest(${idx})" style="color:#ef4444; border:none; background:none; cursor:pointer; font-weight:600;">Remove</button>
@@ -2082,6 +2136,7 @@ async function guardarRequestYNotificar() {
   const items = listaRequestTemp.map(item => ({
     request_id: req.id,
     producto_id: item.producto_id,
+    ...(item.external_name ? { external_name: item.external_name } : {}),
     cantidad: item.cantidad
   }));
   const { error: itemsError } = await _supabase.from('request_items').insert(items);
@@ -2094,6 +2149,7 @@ async function guardarRequestYNotificar() {
   }
 
   for (const item of items) {
+    if (!item.producto_id) continue;
     const { data: prod } = await _supabase.from('productos').select('stock_actual').eq('id', item.producto_id).single();
     if (prod) {
       const nuevoStock = Math.max(0, prod.stock_actual - item.cantidad);
@@ -2170,7 +2226,7 @@ async function cargarHistorialRequests() {
   tbody.innerHTML = requests.map(r => {
     const numOrden = r.numero_orden || 'ORD-0000';
     const items = r.request_items || [];
-    const resumenMateriales = items.map(i => `${i.productos?.nombre || 'Product'}: <b>${i.cantidad} units</b>`).join('<br>') || 'No items';
+    const resumenMateriales = requestSummary(items);
     
     const esPendiente = r.estado === 'Pendiente';
     const esCancelado = r.estado === 'Cancelado';
@@ -2266,6 +2322,7 @@ async function eliminarRequest(requestId) {
 
   if (req.estado !== 'Cancelado' && req.request_items) {
     for (const item of req.request_items) {
+      if (!item.producto_id) continue;
       const { data: prod } = await _supabase.from('productos').select('stock_actual').eq('id', item.producto_id).single();
       if (prod) {
         const nuevoStock = prod.stock_actual + item.cantidad;
@@ -2318,8 +2375,8 @@ async function cargarRequestEnCesta(requestId) {
   cestaMateriales = (req.request_items || []).map(item => ({
     id: item.producto_id,
     sku: item.productos?.sku || 'N/A',
-    nombre: item.productos?.nombre || 'Product',
-    categoria: item.productos?.categoria || 'General',
+    nombre: item.external_name ? '* ' + item.external_name : item.productos?.nombre || 'Product',
+    categoria: item.external_name ? 'External purchase' : item.productos?.categoria || 'General',
     cantidad: item.cantidad,
     picked: false
   }));
@@ -2348,6 +2405,7 @@ async function despacharRequest(requestId) {
   if (errReq || !req) return alert('Unable to load request data');
 
   for (const item of req.request_items) {
+    if (!item.producto_id) continue;
     await _supabase.from('salidas').insert([{
       producto_id: item.producto_id,
       obra_destino: req.obra_destino,
@@ -2391,6 +2449,7 @@ async function cancelarRequest(requestId) {
   if (errReq || !req) return alert('Unable to load request');
 
   for (const item of req.request_items) {
+    if (!item.producto_id) continue;
     const { data: prod } = await _supabase.from('productos').select('stock_actual').eq('id', item.producto_id).single();
     if (prod) {
       const stockDevuelto = prod.stock_actual + item.cantidad;
@@ -2437,7 +2496,7 @@ async function cargarRequestTracking() {
 
   tbody.innerHTML = requests.map(r => {
     const numOrden = r.numero_orden || 'ORD-0000';
-    const resumenMateriales = (r.request_items || []).map(i => `${i.productos?.nombre || 'Prod'}: <b>${i.cantidad} units</b>`).join('<br>') || 'No items';
+    const resumenMateriales = requestSummary(r.request_items || []);
     const estadoTrack = r.estado_seguimiento || 'Aprobado / Listo en Bodega';
 
     let colorBadge = '#3b82f6';

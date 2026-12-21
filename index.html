@@ -1191,6 +1191,27 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
                 <i data-lucide="plus"></i> Add to List
               </button>
             </div>
+            <style>
+              #external-request { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto; gap:.75rem; align-items:end; padding:.85rem; margin:.65rem 0; border:1px solid #dfcca1; background:#fffbef; border-radius:6px }
+              #external-request label { display:block; font-size:.78rem; font-weight:700; color:#704300 }
+              #external-request :is(input,select) { width:100%; min-width:0; margin-top:.25rem; padding:.55rem; background:white; border:1px solid var(--border-color); border-radius:6px; font-size:.85rem }
+              #external-request button { min-height:38px }
+              #external-request small { grid-column:1/-1; color:#704300 }
+              @media(max-width:700px){ #external-request {grid-template-columns:1fr} }
+            </style>
+            <div id="external-request">
+              <div>
+                <label for="external-select">* External purchase</label>
+                <select id="external-select" onchange="toggleExternalName()">
+                  <option value="">Select an out-of-stock material</option>
+                  <option value="custom">* Other material — enter name</option>
+                </select>
+                <input hidden id="external-name" type="text" maxlength="160" aria-label="Material name and specifications" placeholder="Material name, size and unit">
+              </div>
+              <label>Quantity Requested<input type="number" min="1" max="2147483647" step="1" id="external-qty" placeholder="1" required></label>
+              <button type="button" class="btn-secondary" onclick="addExternalMaterial()">＋ Add to List</button>
+              <small>* Purchase outside the warehouse. These items do not affect inventory.</small>
+            </div>
 
             <table class="custom-table" style="margin-top: 0.5rem;">
               <thead>
@@ -1446,7 +1467,7 @@ body:not(.accounting-access) [data-accounting] { display: none !important; }
     <button type="button" class="section-refresh" id="vehicle-tracking-center" disabled>Center on truck</button>
   </div>
 </dialog>
-<script src="app.js?v=inventory-management-3"></script>
+<script src="app.js?v=external-materials-1"></script>
 </body>
 </html>
 
