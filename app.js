@@ -143,6 +143,7 @@ async function iniciarSesion(e) {
 }
 
 function cerrarSesion() {
+  finishRequestEdit(false);
   document.getElementById('vehicle-tracking-dialog')?.close();
   localStorage.removeItem('sesion_usuario');
   usuarioActual = null;
@@ -2025,7 +2026,7 @@ function agregarItemRequest() {
   if (cantidad <= 0) return alert('Enter a valid quantity greater than 0.');
 
   const option = select.options[select.selectedIndex];
-  const stockDisponible = Number(option.getAttribute('data-stock')) || 0;
+  const stockDisponible = (Number(option.getAttribute('data-stock')) || 0) + (requestEdit?.r.request_items.find(i=>i.producto_id===prodId)?.cantidad || 0);
   const sku = option.getAttribute('data-sku');
   const nombre = option.getAttribute('data-nombre');
   const categoria = option.getAttribute('data-cat');
@@ -2048,6 +2049,89 @@ function agregarItemRequest() {
   renderizarTablaRequestTemp();
 }
 
+let requestEdit = null;
+const requestField = id => document.getElementById(id);
+const requestFields = ['req-obra','req-contratista','req-delivery-at','req-notas','req-producto-select','req-cantidad-input','external-select','external-name','external-qty'];
+
+function fillRequestFields(values) {
+  requestFields.forEach((id,index) => {
+    const el = requestField(id);
+    const value = values[index] ?? '';
+    if (index < 2 && value && !Array.from(el.options).some(o => o.value === value)) {
+      const option = new Option(value,value);
+      option.dataset.historical = '1';
+      el.add(option);
+    }
+    el.value = value;
+  });
+  toggleExternalName(false);
+}
+
+async function editMaterialRequest(id) {
+  if (usuarioActual?.rol !== 'SUPERADMIN' || materialRequestSubmitting) return;
+  if (requestEdit) return alert('Save or cancel the current edit first.');
+  const user = usuarioActual;
+  const {data:r,error} = await _supabase.from('requests').select('*, request_items(*, productos(*))').eq('id',id).single();
+  if (user !== usuarioActual || requestEdit || materialRequestSubmitting) return;
+  if (error || !r || !['Pendiente','Completado'].includes(r.estado)) return alert('Order unavailable for editing. Refresh the list.');
+  requestEdit = {r, draft:listaRequestTemp, values:requestFields.map(id=>requestField(id).value)};
+  listaRequestTemp = r.request_items.map(i=>({
+    producto_id:i.producto_id, external_name:i.external_name, cantidad:i.cantidad,
+    sku:i.productos?.sku || '—', nombre:i.external_name ? '* '+i.external_name : i.productos?.nombre || 'Unavailable',
+    categoria:i.external_name ? 'External purchase' : i.productos?.categoria || 'General'
+  }));
+  fillRequestFields([r.obra_destino,r.solicitante,r.entrega_programada?.slice(0,16),r.notas]);
+  requestField('request-title').textContent='Edit '+r.numero_orden+' · '+englishUIValue(r.estado);
+  requestField('request-submit').textContent='Save Changes';
+  requestField('request-cancel-edit').hidden=false;
+  requestField('request-edit-message').textContent=r.estado==='Completado'
+    ? 'Completed order. Saving corrects inventory, deliveries and the stock ledger.'
+    : 'Pending order. Saving adjusts reserved quantities.';
+  requestField('request-edit-message').hidden=false;
+  renderizarTablaRequestTemp();
+  requestField('request-title').closest('.form-card').scrollIntoView({block:'start'});
+}
+
+function finishRequestEdit(restore=true) {
+  if (!requestEdit) return;
+  const saved=requestEdit;
+  requestEdit=null;
+  listaRequestTemp=restore ? saved.draft : [];
+  document.querySelectorAll('#tab-etiquetas option[data-historical]').forEach(o=>o.remove());
+  fillRequestFields(restore ? saved.values : []);
+  requestField('request-title').textContent='Create New Material Request';
+  requestField('request-submit').textContent='Create and Submit Request';
+  requestField('request-cancel-edit').hidden=true;
+  requestField('request-edit-message').hidden=true;
+  renderizarTablaRequestTemp();
+}
+
+async function saveRequestEdit(site,contractor,delivery,notes) {
+  if (usuarioActual?.rol !== 'SUPERADMIN') return;
+  const edit=requestEdit;
+  const r=edit.r;
+  const items=listaRequestTemp.map(({producto_id,external_name,cantidad})=>({producto_id,external_name:external_name||null,cantidad}));
+  if (items.some(i=>!Number.isInteger(i.cantidad)||i.cantidad<1||i.cantidad>2147483647)) return alert('Use positive whole quantities.');
+  if (r.estado==='Completado' && !confirm('Correct completed order '+r.numero_orden+' and its inventory and dispatch records?')) return;
+  const panel=requestField('tab-etiquetas');
+  panel.inert=true;
+  try {
+    const {error,data}=await _supabase.rpc('edit_material_request',{
+      p_email:usuarioActual.email,p_password:usuarioActual.password,p_id:r.id,p_revision:r.edit_revision,p_status:r.estado,
+      p_site:site,p_contractor:contractor,p_delivery:delivery,p_notes:notes,p_items:items
+    });
+    if(requestEdit!==edit) return;
+    if(error || data!==r.edit_revision+1) return alert(error?.message || 'Save not confirmed. Refresh the order to verify.');
+    if(cestaNumeroOrdenActual===r.numero_orden) {
+      cestaMateriales=[];
+      renderizarCesta('ORD-0000');
+    }
+    finishRequestEdit();
+    alert(r.numero_orden+' updated successfully.');
+    cargarDatos();
+  } finally { panel.inert=false; }
+}
+
 function removerItemRequest(idx) {
   listaRequestTemp.splice(idx, 1);
   renderizarTablaRequestTemp();
@@ -2067,7 +2151,7 @@ function renderizarTablaRequestTemp() {
       <td><b>${requestText(item.sku)}</b></td>
       <td>${requestText(item.nombre)}</td>
       <td>${requestText(englishUIValue(item.categoria))}</td>
-      <td style="text-align:center; font-weight:bold;">${item.cantidad}</td>
+      <td style="text-align:center; font-weight:bold;">${requestEdit ? `<input type="number" aria-label="Quantity ${idx+1}" min="1" max="2147483647" step="1" required value="${item.cantidad||''}" style="width:6rem;padding:.4rem" oninput="listaRequestTemp[${idx}].cantidad=this.valueAsNumber">` : item.cantidad}</td>
       <td style="text-align:center;">
         <button onclick="removerItemRequest(${idx})" style="color:#ef4444; border:none; background:none; cursor:pointer; font-weight:600;">Remove</button>
       </td>
@@ -2099,6 +2183,7 @@ async function guardarRequestYNotificar() {
   if (listaRequestTemp.length === 0) return alert('Add at least one material to the request.');
   if (!entregaInput.reportValidity()) return;
   const entregaProgramada = entregaInput.value;
+  if (requestEdit) return saveRequestEdit(obra,contratista,entregaProgramada,notas);
 
   // Obtener todos los números de orden existentes para hallar el valor máximo real
   const { data: requestsBD } = await _supabase
@@ -2252,6 +2337,7 @@ async function cargarHistorialRequests() {
         <td style="vertical-align: top;">
           <div style="display: flex; flex-direction: column; gap: 0.35rem; align-items: flex-start;">
             
+            ${esSuperAdmin && (esPendiente || r.estado==='Completado') ? `<button type="button" class="btn-primary" style="font-size:.78rem;padding:.4rem .75rem" onclick="editMaterialRequest('${r.id}')">Edit Order</button>` : ''}
             ${esPendiente ? `
               <div style="display: flex; gap: 0.4rem;">
                 <button onclick="despacharRequest('${r.id}')" class="btn-primary" style="padding:0.35rem 0.65rem; font-size:0.75rem; background:var(--header-green);">
