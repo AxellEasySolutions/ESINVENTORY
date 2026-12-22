@@ -487,6 +487,7 @@ async function cargarDatos() {
   if (canAccess('vencimientos')) cargarRequestTracking();
   
   poblarSelectProductos(productos || []);
+  if (errProd) window.esAssistant?.snapshot('products',null);
   poblarSelectObras(obras || []);
   poblarSelectContratistas(contratistas || []);
   poblarSelectProveedores(proveedores || []);
@@ -646,6 +647,7 @@ function renderizarDashboard(productos, movimientos, obras, salidasRecientes) {
 // 4. MÓDULO MATERIALES / PRODUCTOS (EDICIÓN)
 // ==========================================
 function renderizarTablaInventario(productos) {
+  window.esAssistant?.snapshot('products',productos);
   const tbody = document.getElementById('inventory-table-body');
   if (!tbody) return;
   if (!productos || productos.length === 0) {
@@ -735,6 +737,7 @@ function replaceInventoryOptions(select, options) {
 
 function poblarSelectProductos(productos) {
   window.materialReview?.setCatalog(productos);
+  window.esAssistant?.snapshot('products',productos);
   const selectMov = document.getElementById('mov-producto');
   const selectCompra = document.getElementById('compra-producto');
   const selectSalida = document.getElementById('salida-producto');
@@ -2294,6 +2297,7 @@ async function cargarHistorialRequests() {
     .select('*, request_items(*, productos(*))')
     .order('fecha', { ascending: false });
 
+  window.esAssistant?.snapshot('orders',error ? null : requests);
   if (error) {
     if (!tbody.rows.length) tbody.insertRow().insertCell().textContent = 'Unable to load records.';
     return error;
@@ -3967,6 +3971,7 @@ function fallbackTab() {
 
 function applyInventoryAccess() {
   window.materialReview?.access();
+  window.esAssistant?.access();
   document.querySelectorAll('[data-access]').forEach(el => { el.hidden = !canAccess(el.dataset.access); });
   const active = document.querySelector('.tab-content.active');
   if (!active || !canAccess(active.id.slice(4))) switchTab(fallbackTab());
