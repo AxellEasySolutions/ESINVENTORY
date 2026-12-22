@@ -7,7 +7,9 @@
  '<div class="bar"><button id="iv-connect" disabled>Connect Drive</button><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Image</button><button id="iv-clear">Clear</button></div>'+
  '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="image/*" id="iv-file">'+
  '<small>US dates · USD · One invoice per photo. '+(preview?'Preview only. Photos stay on this device. Drive uploads and stock changes are disabled.':'Review all items before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
- '<div hidden id="iv-review"><img alt="Invoice preview"><details><summary>Recognized text</summary><pre></pre></details><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
+ '<div hidden id="iv-review"><img alt="Invoice preview"><div><button type="button" id="iv-hand">Handwritten receipt</button></div>'+
+ '<div hidden id="iv-pen"><p>Check the blue ink outlines or drag over one line. Read handwriting downloads a local model on first use (about 64 MB plus runtime).</p><canvas id="iv-pen-view" style="display:block;max-width:100%;max-height:65vh;touch-action:none;cursor:crosshair"></canvas>'+
+ '<div class="bar"><button type="button" id="iv-pen-read" class="primary">Read handwriting</button><button type="button" id="iv-pen-auto">Detect blue ink</button></div><p id="iv-pen-note" role="status"></p><div id="iv-pen-result"></div></div><details><summary>Recognized text</summary><pre></pre></details><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
  '<button id="iv-add">+ Add missing item</button><p id="iv-sum"></p><div id="iv-warning"></div><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
  form.parentElement.before(panel);
  const el=k=>panel.querySelector('#iv-'+k), say=s=>el('status').textContent=s;
@@ -17,7 +19,29 @@
  }
  let user,photo,url,digest,products=[],seq=0,workerLib,inFlight=false;
  const allowed=()=>usuarioActual?.accounting && canAccess('compras');
+ const resetPen=window.invoiceHandwriting?.(panel,panel.querySelector('img'),(key,value)=>{
+   if(!allowed()||!value||inFlight)return 'Check the text first.';
+   if(key==='line'){
+     const guess=invoiceInk.parse(value)||{label:value};
+     line(guess);update();return;
+   }
+   const input=el('header').querySelector('[name="'+key+'"]');
+   if(key==='date')value=readPurchaseInvoice(value,[],[]).date||'';
+   if(key==='vendor'){
+     const hits=[...input.options].filter(o=>o.value&&o.value.toLowerCase()===value.toLowerCase());
+     if(hits.length!==1)return 'No unique supplier. Choose the supplier below.';
+     value=hits[0].value;
+   }
+   if(key==='tax'||key==='total'){
+     if(!/^\$?\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?$/.test(value))return 'Check the dollar amount first.';
+     value=value.replace(/[$,\s]/g,'');
+   }
+   if(!value)return 'Check the date. Use MM/DD/YYYY.';
+   if(input.value&&input.value!==value&&!confirm('Replace the existing '+key+' with '+value+'?'))return 'Value unchanged.';
+   input.value=value;update();
+ });
  function clear(){
+   resetPen?.();
    seq++;photo=null;digest=null;products=[];URL.revokeObjectURL(url);url=null;
    panel.querySelector('img').removeAttribute('src');panel.querySelector('pre').textContent='';
    for(const id of ['lines','header','warning','sum'])el(id).replaceChildren();
@@ -98,7 +122,7 @@
      if(x.items.length>200)throw Error('Too many items. Use manual entry.');
      x.items.forEach(line);
      el('warning').textContent=x.warnings.join(' • ');el('review').hidden=false;
-     say((preview||invoiceDrive.connected()?'':'Connect Drive to confirm. ')+(x.items.length?'Check every item against the original.':'No complete lines found. Retake the photo or add missing items.'));
+     say((preview||invoiceDrive.connected()?'':'Connect Drive to confirm. ')+(x.items.length?'Check every item against the original.':'No complete lines found. For a handwritten slip, choose Handwritten receipt below the photo.'));
      update();
    }catch(e){if(ticket===seq)say('Scan failed. Try a clearer JPG. '+e.message)}
  }
@@ -127,3 +151,4 @@
  };
  refresh();
 })();
+

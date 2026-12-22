@@ -7,6 +7,7 @@ global.document={getElementById:()=>({parentElement:{before(p){panel=p}}}),creat
 global.usuarioActual=null;
 global.canAccess=s=>s==='compras';
 require('../invoices/google.js');
+require('../invoices/handwriting.js');
 require('../invoices/scan.js');
 assert(panel.hidden);
 global.usuarioActual={accounting:false};
@@ -23,3 +24,5 @@ assert.equal(typeof elements.get('#iv-photo').onclick,'function');
 elements.get('#iv-post').onclick().then(()=>{
  purchaseScan.reset();assert(panel.hidden);console.log('Preview gate checks passed');
 });
+assert.equal(typeof elements.get('#iv-hand').onclick,'function');
+assert.equal(typeof elements.get('#iv-pen-read').onclick,'function');

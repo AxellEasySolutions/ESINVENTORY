@@ -37,7 +37,14 @@ function read(raw,products,vendors){
    if(/^(?:invoice|receipt|date|balance|paid|payment|change|cash|visa|mastercard|amount|card|tender)\b/i.test(l))continue;
    if(!/\d\.\d{2}$/.test(l))continue;
    const end=l.match(/^(.+?)\s+\$?([\d,]+\.\d{2,4})\s+\$?([\d,]+\.\d\d)$/);
-   if(!end){out.warnings.push('Check line: '+l);continue}
+   if(!end){
+     const partial=l.match(/^(\d{1,5})\s+(.+?)\s+\$?([\d,]+\.\d\d)$/);
+     if(partial && +partial[1]>0 && !/[-$]/.test(partial[2])){
+       const product=match(partial[2],products,'sku')||match(partial[2],products,'nombre');
+       if(product)out.items.push({label:l,qty:+partial[1],unit:+partial[1]===1?cents(partial[3])/100:undefined,id:product.id});
+     }
+     out.warnings.push('Check line: '+l);continue
+   }
    const head=end[1].replace(/\s+(?:ea|pc|pcs|units?|@|x)$/i,'');
    const parts=head.match(/^(.+?)\s+(\d{1,6})$/)||head.match(/^(\d{1,6})\s+(.+)$/)?.map((v,i,a)=>i?a[3-i]:v);
    if(!parts || !/[A-Za-z0-9]/.test(parts[1]) || /-\s*\$?\d+\./.test(l)){out.warnings.push('Check line: '+l);continue}
@@ -51,3 +58,4 @@ function read(raw,products,vendors){
 }
 if(typeof module!=='undefined')module.exports=read;else root.readPurchaseInvoice=read;
 })(globalThis);
+
