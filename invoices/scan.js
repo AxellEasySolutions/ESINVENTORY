@@ -68,10 +68,41 @@
    const scale=Math.min(1,2600/Math.max(image.naturalWidth,image.naturalHeight));
    const canvas=document.createElement('canvas');canvas.width=image.naturalWidth*scale;canvas.height=image.naturalHeight*scale;
    const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
-   ctx.filter='grayscale(100%) contrast(120%)';ctx.drawImage(image,0,0,canvas.width,canvas.height);
+   ctx.drawImage(image,0,0,canvas.width,canvas.height);
+   let hasGrid=false;
+   if(window.prepareInvoice){
+     const d=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+     const gray=new Uint8Array(d.length/4);
+     for(let i=0;i<gray.length;i++)gray[i]=Math.round(.2126*d[i*4]+.7152*d[i*4+1]+.0722*d[i*4+2]);
+     const {out,W,H,grid}=prepareInvoice(gray,canvas.width,canvas.height);
+     hasGrid=grid;
+     canvas.width=W;canvas.height=H;
+     const raster=ctx.createImageData(W,H),dest=raster.data;
+     for(let i=0;i<out.length;i++){
+       const j=i*4;dest[j]=dest[j+1]=dest[j+2]=out[i];dest[j+3]=255;
+     }
+     ctx.putImageData(raster,0,0);
+   }
    const w=await Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',
      corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int'});
-   try{await w.setParameters({tessedit_pageseg_mode:'6'});return (await w.recognize(canvas)).data.text}
+   try{
+     await w.setParameters({tessedit_pageseg_mode:'6'});
+     const raw=(await w.recognize(canvas)).data.text;
+     const rate=text=>{
+       const r=window.readSupplierTable?.(text,[],[]);
+       return r?(r.total?1000:0)+r.items.length*10+Number(!!r.number):0;
+     };
+     if(!hasGrid||ticket!==seq||rate(raw)>=1000)return raw;
+     say('Checking the invoice table with a second contrast setting…');
+     const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+     for(let i=0;i<pixels.data.length;i+=4){
+       const v=255-(255-pixels.data[i])*1.55;
+       pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=v;
+     }
+     ctx.putImageData(pixels,0,0);
+     const retry=(await w.recognize(canvas)).data.text;
+     return rate(retry)>rate(raw)?retry:raw;
+   }
    finally{await w.terminate()}
  }
  function field(parent,key,name,type,value,options){
@@ -112,7 +143,10 @@
      if(ticket!==seq||!allowed())return;
      if(stock.error)throw stock.error;
      digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
-     products=stock.data; const x=readPurchaseInvoice(raw,products,vendors);
+     products=stock.data;
+     const basic=readPurchaseInvoice(raw,products,vendors);
+     const table=window.readSupplierTable?.(raw,products,vendors);
+     const x=table ? {...table,date:basic.date} : basic;
      panel.querySelector('pre').textContent=raw;
      const h=el('header');
      field(h,'vendor','Supplier','',x.vendor,vendors.map(v=>[v.nombre_empresa,v.nombre_empresa]));
@@ -122,7 +156,7 @@
      if(x.items.length>200)throw Error('Too many items. Use manual entry.');
      x.items.forEach(line);
      el('warning').textContent=x.warnings.join(' • ');el('review').hidden=false;
-     say((preview||invoiceDrive.connected()?'':'Connect Drive to confirm. ')+(x.items.length?'Check every item against the original.':'No complete lines found. For a handwritten slip, choose Handwritten receipt below the photo.'));
+     say((preview||invoiceDrive.connected()?'':'Connect Drive to confirm. ')+(x.items.length?x.items.length+' item(s) found. '+(x.items.some(i=>!i.id)?'Match unlinked supplier items to the catalog below. ':'')+'Check each amount against the original.':'No complete lines found. For a handwritten slip, choose Handwritten receipt below the photo.'));
      update();
    }catch(e){if(ticket===seq)say('Scan failed. Try a clearer JPG. '+e.message)}
  }

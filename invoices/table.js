@@ -1,0 +1,54 @@
+// Supplier invoice table. Use quantities shipped and extended charges, in cents.
+(function(root){
+const compact=s=>String(s||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
+const money=n=>Math.round(100*Number(n.replace(/,/g,'')));
+function table(raw,products,vendors){
+ const lines=raw.toUpperCase().replace(/[|{}()[\]]/g,' ').replace(/[ \t]+/g,' ').split(/\r?\n/).map(x=>x.trim());
+ const vendor=/M[C0O]COY['’‘. ]*S/i.test(raw);
+ const heading=lines.findIndex(x=>/QUANT|UNIT PRICE|EXTENDED|ITEM NUMBER/.test(x));
+ if(!vendor || !(/INVOICE[- ]CHARGE|NET SALES|SHIPPED|UNIT PRICE|EXTENDED/i.test(raw)))return;
+ const result={items:[],warnings:[]},warnings=result.warnings;
+ const names=vendors.filter(v=>compact(v.nombre_empresa)==='MCCOYS');
+ if(names.length===1)result.vendor=names[0].nombre_empresa;
+ const ref=raw.match(/\bINV[O0]I(?:C|G)E\s*[:#]?\s*(\d{5,12})\b/i);
+ if(ref)result.number=ref[1];
+ if(/\bINVOICE[- ]CHARGE\b/i.test(raw))result.payment='Crédito';
+ const charges=[];
+ for(const row of lines.slice(Math.max(0,heading))){
+   const clean=row.replace(/([0-9])\s*\.\s*(\d\d)/g,'$1.$2').replace(/[$]/g,'');
+   const m=clean.match(/^([0-9IL]{1,5})\s+([0-9IL]{1,5})\s+[A-Z]{1,4}\s+[0-9OIL]{4,7}\s+(\d{6,12})\s+(.+?)\s+(\d{1,5})\s*[/\\]\s*[A-Z]{1,5}\s+([\d,]+\.\d{2})\s+(?:\d+(?:\.\d+)?\s+)?([\d,]+\.\d{2})\s*[TX*]*$/);
+   if(!m)continue;
+   const [,ordered,shipped,sku,desc,extended,price,amount]=m;
+   const qty=Number(shipped.replace(/[IL]/g,'1')),charge=money(amount),cost=money(price);
+   if(!qty||qty!==Number(extended)||!Number.isSafeInteger(charge)||!Number.isSafeInteger(cost)){
+     warnings.push('Check shipped quantity and price for '+sku);continue;
+   }
+   const matches=products.filter(p=>compact(p.sku)===sku);
+   const item={label:sku+' · '+desc+' · $'+(charge/100).toFixed(2),id:matches.length===1?matches[0].id:'',qty};
+   if(!item.id)warnings.push('Choose a catalog material for supplier item '+sku+'.');
+   if(qty*cost===charge)item.unit=cost/100;
+   else warnings.push('Check unit price for '+sku+'. The printed columns disagree.');
+   charges.push(charge);result.items.push(item);
+ }
+ if(!result.items.length)return;
+ const sum=charges.reduce((a,b)=>a+b,0);
+ for(const row of lines.slice(-12).reverse()){
+   const nums=[...row.matchAll(/(\d[\d,]*)\s*\.\s*(\d{2})/g)].map(m=>money(m[1]+'.'+m[2]));
+   if(nums.length<3||nums[0]!==sum)continue;
+   const total=nums.at(-1),tax=total-sum;
+   if(tax<0||tax>sum)continue;
+   const rate=nums[2],taxable=nums[1];
+   const consistent=nums.length>=4&&taxable<=sum&&rate<=10000&&Math.round(taxable*rate/10000)===tax;
+   if(!consistent && !(nums.length>=5&&nums.at(-2)===tax))continue;
+   result.total=total;result.tax=tax;result.subtotal=sum;
+   if(nums.length<5||nums.at(-2)!==tax)warnings.push('Tax calculated from total and net sales. Verify the amount.');
+   result.items.forEach((item,i)=>{
+     if(item.unit==null && charges[i]%item.qty===0)item.unit=charges[i]/item.qty/100;
+   });
+   break;
+ }
+ if(!result.total)warnings.push('Check net sales, tax and total. One or more lines may be missing.');
+ return result;
+}
+if(typeof module!=='undefined')module.exports=table;else root.readSupplierTable=table;
+})(globalThis);
