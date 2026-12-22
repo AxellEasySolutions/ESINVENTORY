@@ -6,10 +6,13 @@
  '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><a href="https://drive.google.com/drive/folders/1zpE3px4URfo-c7_LAdVKXWhNOxzLWRjv" target="_blank" rel="noopener">Purchase Invoices ↗</a></div>'+
  '<div class="bar"><button id="iv-connect" disabled>Connect Drive</button><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Image</button><button id="iv-clear">Clear</button></div>'+
  '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="image/*" id="iv-file">'+
+ '<div class="fields"><label>Receipt type<select id="iv-mode"><option value="auto">Auto · print and handwriting</option><option value="blue">Handwritten · blue ink</option><option value="dark">Handwritten · black ink or pencil</option><option value="print">Printed only</option></select></label>'+
+ '<label>Handwriting model<select id="iv-quality"><option value="small">Standard · 64 MB</option><option value="base">Enhanced · 338 MB</option></select></label></div>'+
+ '<small>Local handwriting models download on first use plus runtime files. Choose Enhanced before scanning for difficult handwriting. Use Wi-Fi for the first download.</small>'+
  '<small>US dates · USD · One invoice per photo. '+(preview?'Preview only. Photos stay on this device. Drive uploads and stock changes are disabled.':'Review all items before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
  '<div hidden id="iv-review"><img alt="Invoice preview"><div><button type="button" id="iv-hand">Handwritten receipt</button></div>'+
- '<div hidden id="iv-pen"><p>Check the blue ink outlines or drag over one line. Read handwriting downloads a local model on first use (about 64 MB plus runtime).</p><canvas id="iv-pen-view" style="display:block;max-width:100%;max-height:65vh;touch-action:none;cursor:crosshair"></canvas>'+
- '<div class="bar"><button type="button" id="iv-pen-read" class="primary">Read handwriting</button><button type="button" id="iv-pen-auto">Detect blue ink</button></div><p id="iv-pen-note" role="status"></p><div id="iv-pen-result"></div></div><details><summary>Recognized text</summary><pre></pre></details><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
+ '<div hidden id="iv-pen"><p>Check outlined rows or drag over a single line. Compare the suggestions with your photo.</p><canvas id="iv-pen-view" style="display:block;max-width:100%;max-height:65vh;touch-action:none;cursor:crosshair"></canvas>'+
+ '<div class="bar"><button type="button" id="iv-pen-read" class="primary">Read handwriting</button><button type="button" id="iv-pen-auto">Detect blue ink</button><button type="button" id="iv-pen-dark">Detect dark ink</button></div><p id="iv-pen-note" role="status"></p><div id="iv-pen-result"></div></div><details><summary>Recognized text</summary><pre></pre></details><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
  '<button id="iv-add">+ Add missing item</button><p id="iv-sum"></p><div id="iv-warning"></div><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
  form.parentElement.before(panel);
  const el=k=>panel.querySelector('#iv-'+k), say=s=>el('status').textContent=s;
@@ -17,15 +20,19 @@
    el('connect').textContent='Drive setup pending';
    el('post').textContent='Preview only — stock unchanged';
  }
- let user,photo,url,digest,products=[],seq=0,workerLib,inFlight=false;
+ let user,photo,url,digest,products=[],suppliers=[],seq=0,workerLib,inFlight=false;
  const allowed=()=>usuarioActual?.accounting && canAccess('compras');
- const resetPen=window.invoiceHandwriting?.(panel,panel.querySelector('img'),(key,value)=>{
+ const interpret=text=>invoiceDraft.extract(text,products,suppliers);
+ const resetPen=window.invoiceHandwriting?.(panel,panel.querySelector('img'),(key,value,auto=false)=>{
    if(!allowed()||!value||inFlight)return 'Check the text first.';
    if(key==='line'){
-     const guess=invoiceInk.parse(value)||{label:value};
+     const guess=interpret(value)?.item||invoiceInk.parse(value)||{label:value};
+     if(auto&&[...el('lines').querySelectorAll('[name=id]')].some(x=>x.value===guess.id))return 'Already listed. Review this line.';
+     if(auto&&el('lines').children.length>=200)return 'Review the item limit.';
      line(guess);update();return;
    }
    const input=el('header').querySelector('[name="'+key+'"]');
+   if(auto&&input.value)return 'Check the existing value first.';
    if(key==='date')value=readPurchaseInvoice(value,[],[]).date||'';
    if(key==='vendor'){
      const hits=[...input.options].filter(o=>o.value&&o.value.toLowerCase()===value.toLowerCase());
@@ -39,10 +46,10 @@
    if(!value)return 'Check the date. Use MM/DD/YYYY.';
    if(input.value&&input.value!==value&&!confirm('Replace the existing '+key+' with '+value+'?'))return 'Value unchanged.';
    input.value=value;update();
- });
+ },interpret);
  function clear(){
    resetPen?.();
-   seq++;photo=null;digest=null;products=[];URL.revokeObjectURL(url);url=null;
+   seq++;photo=null;digest=null;products=[];suppliers=[];URL.revokeObjectURL(url);url=null;
    panel.querySelector('img').removeAttribute('src');panel.querySelector('pre').textContent='';
    for(const id of ['lines','header','warning','sum'])el(id).replaceChildren();
    el('review').hidden=true;el('file').value=el('camera').value='';say('');
@@ -137,13 +144,23 @@
    clear();const ticket=seq;
    if(!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type)||file.size>20*1024*1024)return say('Choose a supported photo up to 20 MB.');
    photo=file;url=URL.createObjectURL(file);panel.querySelector('img').src=url;
+   const mode=el('mode').value||'auto';
    say('Reading on this device. The first scan downloads the OCR model…');
+   const readPhoto=async()=>{
+     if(mode==='blue'||mode==='dark'){await panel.querySelector('img').decode();return ''}
+     try{return await recognize(file,ticket)}
+     catch(error){
+       if(mode!=='auto'||ticket!==seq)throw error;
+       await panel.querySelector('img').decode();
+       return '';
+     }
+   };
    try{
-     const [raw,stock,vendors,hash]=await Promise.all([recognize(file,ticket),_supabase.from('productos').select('id,sku,nombre').order('nombre'),directoryOptions('proveedores'),file.arrayBuffer().then(b=>crypto.subtle.digest('SHA-256',b))]);
+     const [raw,stock,vendors,hash]=await Promise.all([readPhoto(),_supabase.from('productos').select('id,sku,nombre').order('nombre'),directoryOptions('proveedores'),file.arrayBuffer().then(b=>crypto.subtle.digest('SHA-256',b))]);
      if(ticket!==seq||!allowed())return;
      if(stock.error)throw stock.error;
      digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
-     products=stock.data;
+     products=stock.data;suppliers=vendors;
      const basic=readPurchaseInvoice(raw,products,vendors);
      const table=window.readSupplierTable?.(raw,products,vendors);
      const x=table ? {...table,date:basic.date} : basic;
@@ -158,9 +175,16 @@
      el('warning').textContent=x.warnings.join(' • ');el('review').hidden=false;
      say((preview||invoiceDrive.connected()?'':'Connect Drive to confirm. ')+(x.items.length?x.items.length+' item(s) found. '+(x.items.some(i=>!i.id)?'Match unlinked supplier items to the catalog below. ':'')+'Check each amount against the original.':'No complete lines found. For a handwritten slip, choose Handwritten receipt below the photo.'));
      update();
+     if(mode==='blue'||mode==='dark'||(mode==='auto'&&!x.items.length&&!table)){
+       resetPen?.start?.(mode);
+       if(!el('pen').hidden)say('Handwriting review · compare the results with the original. Nothing has been saved.');
+     }
    }catch(e){if(ticket===seq)say('Scan failed. Try a clearer JPG. '+e.message)}
  }
  el('connect').onclick=async()=>{try{await invoiceDrive.connect();el('connect').textContent='Drive connected';say('Purchase Invoices connected.')}catch(e){say(e.message)}update()};
+ el('mode').onchange=()=>{
+   if(photo&&!inFlight&&confirm('Rescan this photo? This will clear the current draft.'))scan(photo);
+ };
  el('clear').onclick=clear;el('add').onclick=()=>{line();update()};
  el('photo').onclick=()=>el('camera').click();el('choose').onclick=()=>el('file').click();
  for(const k of ['camera','file'])el(k).onchange=e=>scan(e.target.files[0]);
