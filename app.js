@@ -2,7 +2,61 @@
 const SUPABASE_URL = 'https://yuppkdlmjgneyzpuwupq.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl1cHBrZGxtamduZXl6cHV3dXBxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg4NTgyNzYsImV4cCI6MjEwNDQzNDI3Nn0.oJY0jks32BYBttOm5FYgBhAn-cIw5F6qDaXFh10No78';
 
-const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+// The public API key identifies the application. Only the server-issued
+// session authorizes inventory data. Keep this token in this tab's memory.
+let webSession = null;
+let webPending = null;
+const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  global: { fetch: async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url || input.href);
+    if (url.origin !== SUPABASE_URL || !url.pathname.startsWith('/rest/v1/')) return fetch(input, init);
+    const path = url.pathname.slice('/rest/v1/'.length);
+    if (path.startsWith('rpc/') && !['inventory_submit_request','inventory_directory_names','registrar_devolucion_parcial'].includes(path.slice(4))) return fetch(input, init);
+    const headers = new Headers(init.headers);
+    headers.set('x-inventory-session', await inventorySession());
+    return fetch(input, {...init, headers});
+  }}
+});
+
+async function inventorySession() {
+  const owner = usuarioActual;
+  if (!owner) throw new Error('Sign in to access inventory.');
+  if (webSession?.owner === owner && webSession.until > Date.now()) return webSession.token;
+  if (webPending?.owner === owner) return webPending.promise;
+  const pending = {owner};
+  webPending = pending;
+  pending.promise = (async () => {
+    const {data, error} = await _supabase.rpc('inventory_open_web', {
+      p_email: owner.email, p_password: owner.password
+    });
+    if (error || !data || owner !== usuarioActual || pending !== webPending) {
+      throw new Error('Could not verify inventory access. Please sign in again.');
+    }
+    webSession = {owner, token:data, until:Date.now()+7*3600000};
+    return data;
+  })().finally(() => { if (webPending === pending) webPending = null; });
+  return pending.promise;
+}
+
+function clearWebSession() {
+  const token = webSession?.token;
+  webSession = webPending = null;
+  if (token) fetch(SUPABASE_URL + '/rest/v1/rpc/inventory_close_web', {
+    method:'POST', keepalive:true, body:'{}',
+    headers:{apikey:SUPABASE_KEY, Authorization:'Bearer '+SUPABASE_KEY,
+      'Content-Type':'application/json', 'x-inventory-session':token}
+  }).catch(() => {});
+}
+
+function inventoryDirectory(kind) {
+  return canAccess(kind) ? _supabase.from(kind).select('*')
+    : _supabase.rpc('inventory_directory_names', {p_kind:kind});
+}
+async function directoryOptions(kind) {
+  const {data,error} = await inventoryDirectory(kind);
+  if (error) throw error;
+  return data || [];
+}
 
 
 // English display labels for legacy database values. Never rewrite persisted status codes.
@@ -143,6 +197,7 @@ async function iniciarSesion(e) {
 }
 
 function cerrarSesion() {
+  clearWebSession();
   finishRequestEdit(false);
   document.getElementById('vehicle-tracking-dialog')?.close();
   localStorage.removeItem('sesion_usuario');
@@ -290,6 +345,7 @@ async function guardarNuevaContrasena(e) {
     return alert('Unable to update password: ' + error.message);
   }
 
+  clearWebSession();
   usuarioActual.password = passNueva;
   localStorage.setItem('sesion_usuario', JSON.stringify(usuarioActual));
 
@@ -470,10 +526,10 @@ async function cargarDatos() {
   const { data: obras, error: errObras } = await _supabase.from('obras').select('*');
   if (errObras) console.error('Error loading job sites:', errObras);
 
-  const { data: contratistas, error: errCnt } = await _supabase.from('contratistas').select('*');
+  const { data: contratistas, error: errCnt } = await inventoryDirectory('contratistas');
   if (errCnt) console.error('Error loading contractors:', errCnt);
 
-  const { data: proveedores, error: errProv } = await _supabase.from('proveedores').select('*');
+  const { data: proveedores, error: errProv } = await inventoryDirectory('proveedores');
   if (errProv) console.error('Error loading suppliers:', errProv);
 
   renderizarDashboard(productos || [], movimientos || [], obras || [], salidasRecientes || []);
@@ -2192,10 +2248,11 @@ async function guardarRequestYNotificar() {
   if (requestEdit) return saveRequestEdit(obra,contratista,entregaProgramada,notas);
 
   // Obtener todos los números de orden existentes para hallar el valor máximo real
-  const { data: requestsBD } = await _supabase
+  const { data: requestsBD, error: orderLookupError } = await _supabase
     .from('requests')
     .select('numero_orden');
 
+  if (orderLookupError) return alert('Unable to load order numbers. Please reload.');
   let maxNum = 0;
   if (requestsBD && requestsBD.length > 0) {
     requestsBD.forEach(r => {
@@ -2211,33 +2268,18 @@ async function guardarRequestYNotificar() {
   const consecutivo = maxNum + 1;
   const numOrdenGenerado = `ORD-${String(consecutivo).padStart(4, '0')}`;
 
-  const { data: req, error: errReq } = await _supabase.from('requests').insert([{
-    numero_orden: numOrdenGenerado,
-    obra_destino: obra,
-    solicitante: contratista,
-    notas,
-    entrega_programada: entregaProgramada,
-    estado: 'Pendiente',
-    estado_seguimiento: 'Aprobado / Listo en Bodega',
-    created_by: usuarioActual ? usuarioActual.nombre : 'WFH User'
-  }]).select().single();
-
-  if (errReq) return alert('Unable to create request: ' + errReq.message);
-
   const items = listaRequestTemp.map(item => ({
-    request_id: req.id,
     producto_id: item.producto_id,
     ...(item.external_name ? { external_name: item.external_name, external_sku: item.sku==='—'?null:item.sku } : {}),
     cantidad: item.cantidad
   }));
-  const { error: itemsError } = await _supabase.from('request_items').insert(items);
-  if (itemsError) {
-    const { error: cleanupError } = await _supabase.from('requests').delete().eq('id', req.id);
-    if (cleanupError) cargarDatos();
-    return alert(cleanupError
-      ? `Request ${numOrdenGenerado} was created without materials. Check the saved request before trying again.`
-      : 'Unable to save requested materials: ' + itemsError.message);
-  }
+  const { data: requestId, error: errReq } = await _supabase.rpc('inventory_submit_request', {
+    p_order: {numero_orden:numOrdenGenerado, obra_destino:obra, solicitante:contratista,
+      notas, entrega_programada:entregaProgramada, created_by:usuarioActual.nombre},
+    p_lines: items
+  });
+  if (errReq || !requestId) return alert('Unable to create request: ' + (errReq?.message || 'Missing order ID'));
+  const req = {id:requestId};
 
   window.materialReview?.refresh();
   for (const item of items) {
@@ -3166,14 +3208,14 @@ async function refreshInventoryArea(area) {
   const movements = () => rows('movimientos', '*, productos(nombre, costo_unitario)', 'fecha');
   const products = () => rows('productos').then(poblarSelectProductos);
   const sites = () => rows('obras').then(poblarSelectObras);
-  const contractors = () => rows('contratistas').then(poblarSelectContratistas);
+  const contractors = () => directoryOptions('contratistas').then(poblarSelectContratistas);
   const sources = {
     dashboard: [async () => renderizarDashboard(...await Promise.all([
       rows('productos'), movements(), rows('obras'), rows('salidas', '*, productos(nombre)', 'fecha')
     ]))],
     inventario: [() => rows('productos').then(renderizarTablaInventario)],
     movil: [products, sites, contractors],
-    compras: [products, () => rows('proveedores').then(poblarSelectProveedores), cargarHistorialCompras],
+    compras: [products, () => directoryOptions('proveedores').then(poblarSelectProveedores), cargarHistorialCompras],
     salidas: [products, sites, contractors, cargarHistorialSalidas, cargarHistorialDevoluciones, cargarSalidasParaDevolucion],
     movimientos: [products, () => movements().then(renderizarMovimientos)],
     obras: [() => rows('obras').then(renderizarTablaObras)],
