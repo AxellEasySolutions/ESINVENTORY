@@ -7,7 +7,7 @@ let uploaded=false;
 global.fetch=async(url,o)=>{
  assert(url.startsWith('https://www.googleapis.com/'));assert.equal(o.headers.Authorization,'Bearer fixture');
  if(url.includes('/upload/')){
-   const text=await o.body.text();assert(text.includes(folder)&&text.includes('fixture'));uploaded=true;
+   const text=await o.body.text();if(o.body.type.includes('multipart')&&text.includes('application/pdf'))assert(text.includes('123.pdf'));assert(text.includes(folder)&&text.includes('fixture'));uploaded=true;
    return Response.json({id:'test_drive_id',parents:[folder],size:file.size});
  }
  if(url.includes('?q='))return Response.json({files:uploaded?[{id:'test_drive_id'}]:[]});
@@ -18,5 +18,6 @@ global.fetch=async(url,o)=>{
  await assert.rejects(invoiceDrive.save(file,doc));await invoiceDrive.connect();
  assert.equal(await invoiceDrive.save(file,doc),'test_drive_id');assert(uploaded);
  assert.equal(await invoiceDrive.save(file,doc),'test_drive_id');
+ uploaded=false;assert.equal(await invoiceDrive.save(new Blob(['fixture'],{type:'application/pdf'}),doc),'test_drive_id');assert(uploaded);
  invoiceDrive.clear();await assert.rejects(invoiceDrive.save(file,doc));console.log('Drive simulation passed');
 })();

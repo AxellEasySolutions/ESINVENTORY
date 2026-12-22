@@ -16,7 +16,7 @@ assert(panel.hidden);
 global.usuarioActual={accounting:true};
 purchaseScan.refresh();
 assert(!panel.hidden);
-assert(panel.innerHTML.includes('Take Photo')&&panel.innerHTML.includes('Choose Image'));
+assert(panel.innerHTML.includes('Take Photo')&&panel.innerHTML.includes('Choose Document'));
 assert(panel.innerHTML.includes('Preview only.'));
 assert(panel.innerHTML.includes('id="iv-post" disabled'));
 assert(panel.innerHTML.includes('id="iv-connect" disabled'));

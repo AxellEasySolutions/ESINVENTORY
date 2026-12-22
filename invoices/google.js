@@ -56,8 +56,8 @@ window.invoiceDrive = (() => {
    const query="'"+folder+"' in parents and trashed=false and appProperties has { key='invoiceHash' and value='"+doc.digest+"' }";
    const prior=await api('drive/v3/files?q='+encodeURIComponent(query)+'&fields=files(id)');
    if(prior.files?.length)return prior.files[0].id;
-   const ext={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/heic':'heic','image/heif':'heif'}[file.type];
-   if(!ext)throw Error('Choose a JPG, PNG, WebP or supported HEIC photo.');
+   const ext={'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/heic':'heic','image/heif':'heif'}[file.type];
+   if(!ext)throw Error('Choose a PDF, JPG, PNG, WebP or supported HEIC file.');
    const meta={name:[doc.date,doc.vendor,doc.number].join(' - ').replace(/[/\\:*?"<>|]/g,'_')+'.'+ext,
     parents:[folder],appProperties:{invoiceHash:doc.digest}};
    const sep='invoice_'+crypto.randomUUID();

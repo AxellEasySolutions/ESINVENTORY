@@ -4,11 +4,11 @@
  panel.className='form-card no-print'; panel.hidden=true;
  panel.innerHTML='<style>.form-card[hidden]{display:none!important}#invoice-tools{padding:16px;display:grid;gap:12px;color:var(--text-dark)}#invoice-tools button,#invoice-tools a{font:inherit;font-weight:600;border-radius:8px;padding:10px 14px;cursor:pointer;border:1px solid #c5d6ce;background:white;color:#155646}#invoice-tools button.primary{background:#145745;color:white}#invoice-tools button:disabled{opacity:.5;cursor:default}#invoice-tools .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#invoice-tools label{display:grid;gap:4px;font-size:13px;font-weight:600;min-width:0}#invoice-tools :is(input,select){padding:10px;border:1px solid #becfc8;border-radius:6px;width:100%;min-width:0;background:white;color:#18342c;font-size:16px}#invoice-tools .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,176px),1fr));gap:10px}#invoice-tools article{border-top:1px solid #dde6e0;padding:12px 0;overflow-wrap:anywhere}#invoice-tools img{width:100%;max-height:340px;object-fit:contain}#invoice-tools pre{white-space:pre-wrap;overflow-wrap:anywhere}#invoice-tools [role=status]{font-size:14px;color:#774306}</style>'+
  '<style>#invoice-tools [hidden]{display:none!important}#invoice-tools summary{cursor:pointer;color:#155646;font-weight:600}#iv-result{max-width:880px}#iv-result>div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #dae5e5;padding:10px 0;overflow-wrap:anywhere}#iv-result span{flex:1}#iv-result b{text-align:right}#iv-result>div:last-child{font-size:18px;color:#155646}#iv-review details{margin-top:12px}#iv-review img{margin-top:10px}</style>'+
- '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Image</button><button id="iv-clear" hidden>Clear</button><button id="iv-connect" disabled>Connect Drive</button></div>'+
- '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="image/*" id="iv-file">'+
- '<small>'+(preview?'Preview only. Photos stay on this device. Stock stays unchanged.':'Review before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
+ '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Document</button><button id="iv-clear" hidden>Clear</button><button id="iv-connect" disabled>Connect Drive</button></div>'+
+ '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="application/pdf,.pdf,image/*" id="iv-file">'+
+ '<small>PDF or image · One invoice per file · Up to 20 MB. '+(preview?'Preview only. Files stay on this device. Stock stays unchanged.':'Review before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
  '<div hidden id="iv-review"><div id="iv-result"></div><div id="iv-sum"></div><details id="iv-edit"><summary>Edit details</summary><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
- '<button id="iv-add">+ Add missing item</button><div id="iv-warning"></div></details><details id="iv-original"><summary>View photo</summary><img alt="Invoice preview"></details><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
+ '<button id="iv-add">+ Add missing item</button><div id="iv-warning"></div></details><details id="iv-original"><summary>View photo</summary><img alt="Invoice preview"></details><a hidden id="iv-pdf" target="_blank" rel="noopener noreferrer">View PDF ↗</a><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
  form.parentElement.before(panel);
  const el=k=>panel.querySelector('#iv-'+k), say=s=>el('status').textContent=s;
  if(preview){
@@ -18,8 +18,11 @@
  const allowed=()=>usuarioActual?.accounting && canAccess('compras');
  const interpret=text=>invoiceDraft.extract(text,products,suppliers);
  const resetPen=window.invoiceHandwriting?.(panel.querySelector('img'),interpret,say);
+ let stopPDF;
  let store='',expectedSubtotal,uncertain=false;
  function clear(){
+   stopPDF?.();stopPDF=null;
+   el('pdf').removeAttribute('href');el('pdf').hidden=true;el('original').hidden=false;
    resetPen?.();
    seq++;photo=null;digest=null;products=[];suppliers=[];URL.revokeObjectURL(url);url=null;
    panel.querySelector('img').removeAttribute('src');store='';expectedSubtotal=undefined;uncertain=false;el('clear').hidden=true;el('edit').open=el('original').open=false;el('result').replaceChildren();
@@ -39,13 +42,14 @@
    });
    return workerLib;
  }
- async function recognize(file,ticket){
+ async function recognize(file,ticket,page){
    await ocrLib();
    if(ticket!==seq)return '';
-   const image=panel.querySelector('img');await image.decode();
+   const image=page||panel.querySelector('img');if(!page)await image.decode();
    if(ticket!==seq)return '';
-   const scale=Math.min(1,2600/Math.max(image.naturalWidth,image.naturalHeight));
-   const canvas=document.createElement('canvas');canvas.width=image.naturalWidth*scale;canvas.height=image.naturalHeight*scale;
+   const width=page?image.width:image.naturalWidth,height=page?image.height:image.naturalHeight;
+   const scale=Math.min(1,2600/Math.max(width,height));
+   const canvas=document.createElement('canvas');canvas.width=width*scale;canvas.height=height*scale;
    const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
    ctx.drawImage(image,0,0,canvas.width,canvas.height);
    let hasGrid=false,bands=[];
@@ -156,8 +160,28 @@
  async function scan(file){
    if(!file||inFlight||!allowed())return;
    clear();const ticket=seq;
-   if(!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type)||file.size>20*1024*1024)return say('Choose a supported photo up to 20 MB.');
-   photo=file;url=URL.createObjectURL(file);panel.querySelector('img').src=url;
+   const pdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name||'');
+   if((!pdf&&!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type))||!file.size||file.size>20*1024*1024)return say('Choose a PDF or image up to 20 MB.');
+   if(pdf&&file.type!=='application/pdf')file=file.slice(0,file.size,'application/pdf');
+   photo=file;url=URL.createObjectURL(file);
+   el('original').hidden=pdf;
+   if(!pdf)panel.querySelector('img').src=url;
+   let penImage=!pdf;
+   const active=()=>ticket===seq&&allowed();
+   function score(text){
+     const x=window.readSupplierTable?.(text,[],[])||readPurchaseInvoice(text,[],[]);
+     return x.items.length*8+Number(!!x.number)+Number(x.tax!=null)+Number(x.total!=null);
+   }
+   const readPDF=()=>readInvoicePDF(file,{active,progress:say,register:fn=>stopPDF=fn,
+     choose:(text,scan)=>scan===undefined?score(text)>=8:score(scan)>score(text)||!text.trim()?scan:text,
+     ocr:async(canvas,single)=>{
+       const text=await recognize(file,ticket,canvas);
+       if(active()&&single&&score(text)<8){
+         const img=panel.querySelector('img');img.src=canvas.toDataURL('image/png');await img.decode();penImage=true;
+       }
+       return text;
+     }
+   });
    el('clear').hidden=false;say('Reading invoice…');
    const readPhoto=async()=>{
      try{return await recognize(file,ticket)}
@@ -168,7 +192,7 @@
      }
    };
    try{
-     const [raw,stock,vendors,hash]=await Promise.all([readPhoto(),_supabase.from('productos').select('id,sku,nombre').order('nombre'),directoryOptions('proveedores'),file.arrayBuffer().then(b=>crypto.subtle.digest('SHA-256',b))]);
+     const [raw,stock,vendors,hash]=await Promise.all([pdf?readPDF():readPhoto(),_supabase.from('productos').select('id,sku,nombre').order('nombre'),directoryOptions('proveedores'),file.arrayBuffer().then(b=>crypto.subtle.digest('SHA-256',b))]);
      if(ticket!==seq||!allowed())return;
      if(stock.error)throw stock.error;
      digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
@@ -177,7 +201,7 @@
      const table=window.readSupplierTable?.(raw,products,vendors);
      const x=table ? {...table,date:basic.date,number:table.number||basic.number,vendor:table.vendor||basic.vendor} : basic;
      const printed=/SHIPPED|UNIT PRICE|EXTENDED|INVOICE[- ]CHARGE/i.test(raw);
-     if(!x.items.length&&resetPen&&!printed){
+     if(penImage&&!x.items.length&&resetPen&&!printed){
        const suggestions=await resetPen.start();
        if(ticket!==seq||!allowed())return;
        uncertain=true;
@@ -204,10 +228,11 @@
      for(const key of ['tax','total'])field(h,key,key==='tax'?'Tax ($)':'Invoice total ($)','number',x[key]==null?'':usd(x[key]));
      if(x.items.length>200)throw Error('Too many items. Use manual entry.');
      x.items.forEach(line);
+     if(pdf){el('pdf').href=url;el('pdf').hidden=false}
      el('warning').textContent=x.warnings.join(' • ');el('review').hidden=false;
-     say(x.items.length?'':'Could not read the materials. Try a closer photo or edit details.');
+     say(x.items.length?'':'Could not read the materials. Try a clearer file or edit details.');
      update();
-   }catch(e){if(ticket===seq)say('Scan failed. Try a clearer JPG. '+e.message)}
+   }catch(e){if(ticket===seq)say('Scan failed. '+e.message)}
  }
  el('connect').onclick=async()=>{try{await invoiceDrive.connect();el('connect').textContent='Drive connected';say('Purchase Invoices connected.')}catch(e){say(e.message)}update()};
  el('clear').onclick=clear;el('add').onclick=()=>{line();update()};
@@ -229,7 +254,7 @@
      say('Saving original in Drive…');doc.file=await invoiceDrive.save(photo,doc);
      await post(false);if(ticket!==seq)return;
      clear();say('Purchase recorded. Stock updated. Sales tax pending review.');cargarDatos();
-   }catch(e){if(ticket===seq)say((doc.file?'Photo saved. Check purchase history before retrying. ':'')+e.message)}
+   }catch(e){if(ticket===seq)say((doc.file?'File saved. Check purchase history before retrying. ':'')+e.message)}
    finally{inFlight=false;panel.inert=false;update()}
  };
  refresh();
