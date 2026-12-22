@@ -15,3 +15,7 @@ assert.equal(run(data.replace('MCCOY','OTHER')),undefined);
 const white=new Uint8Array(100*150).fill(255);
 assert.equal(prep(white,100,150).grid,false);
 console.log('Invoice table checks passed');
+const unknown=run(data.replace("MCCOY'S BUILDING SUPPLY","").replace("Quantity Quantity","Ordered Shipped").replace("012345 12345678","01234512345678"));
+assert.equal(unknown.total,8444);
+assert.equal(unknown.store,undefined);
+assert.equal(unknown.vendor,undefined);

@@ -3,54 +3,26 @@
  const form=document.getElementById('purchase-form'), panel=document.createElement('div');
  panel.className='form-card no-print'; panel.hidden=true;
  panel.innerHTML='<style>.form-card[hidden]{display:none!important}#invoice-tools{padding:16px;display:grid;gap:12px;color:var(--text-dark)}#invoice-tools button,#invoice-tools a{font:inherit;font-weight:600;border-radius:8px;padding:10px 14px;cursor:pointer;border:1px solid #c5d6ce;background:white;color:#155646}#invoice-tools button.primary{background:#145745;color:white}#invoice-tools button:disabled{opacity:.5;cursor:default}#invoice-tools .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#invoice-tools label{display:grid;gap:4px;font-size:13px;font-weight:600;min-width:0}#invoice-tools :is(input,select){padding:10px;border:1px solid #becfc8;border-radius:6px;width:100%;min-width:0;background:white;color:#18342c;font-size:16px}#invoice-tools .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,176px),1fr));gap:10px}#invoice-tools article{border-top:1px solid #dde6e0;padding:12px 0;overflow-wrap:anywhere}#invoice-tools img{width:100%;max-height:340px;object-fit:contain}#invoice-tools pre{white-space:pre-wrap;overflow-wrap:anywhere}#invoice-tools [role=status]{font-size:14px;color:#774306}</style>'+
- '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><a href="https://drive.google.com/drive/folders/1zpE3px4URfo-c7_LAdVKXWhNOxzLWRjv" target="_blank" rel="noopener">Purchase Invoices ↗</a></div>'+
- '<div class="bar"><button id="iv-connect" disabled>Connect Drive</button><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Image</button><button id="iv-clear">Clear</button></div>'+
+ '<style>#invoice-tools [hidden]{display:none!important}#invoice-tools summary{cursor:pointer;color:#155646;font-weight:600}#iv-result{max-width:880px}#iv-result>div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #dae5e5;padding:10px 0;overflow-wrap:anywhere}#iv-result span{flex:1}#iv-result b{text-align:right}#iv-result>div:last-child{font-size:18px;color:#155646}#iv-review details{margin-top:12px}#iv-review img{margin-top:10px}</style>'+
+ '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Image</button><button id="iv-clear" hidden>Clear</button><button id="iv-connect" disabled>Connect Drive</button></div>'+
  '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="image/*" id="iv-file">'+
- '<div class="fields"><label>Receipt type<select id="iv-mode"><option value="auto">Auto · print and handwriting</option><option value="blue">Handwritten · blue ink</option><option value="dark">Handwritten · black ink or pencil</option><option value="print">Printed only</option></select></label>'+
- '<label>Handwriting model<select id="iv-quality"><option value="small">Standard · 64 MB</option><option value="base">Enhanced · 338 MB</option></select></label></div>'+
- '<small>Local handwriting models download on first use plus runtime files. Choose Enhanced before scanning for difficult handwriting. Use Wi-Fi for the first download.</small>'+
- '<small>US dates · USD · One invoice per photo. '+(preview?'Preview only. Photos stay on this device. Drive uploads and stock changes are disabled.':'Review all items before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
- '<div hidden id="iv-review"><img alt="Invoice preview"><div><button type="button" id="iv-hand">Handwritten receipt</button></div>'+
- '<div hidden id="iv-pen"><p>Check outlined rows or drag over a single line. Compare the suggestions with your photo.</p><canvas id="iv-pen-view" style="display:block;max-width:100%;max-height:65vh;touch-action:none;cursor:crosshair"></canvas>'+
- '<div class="bar"><button type="button" id="iv-pen-read" class="primary">Read handwriting</button><button type="button" id="iv-pen-auto">Detect blue ink</button><button type="button" id="iv-pen-dark">Detect dark ink</button></div><p id="iv-pen-note" role="status"></p><div id="iv-pen-result"></div></div><details><summary>Recognized text</summary><pre></pre></details><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
- '<button id="iv-add">+ Add missing item</button><p id="iv-sum"></p><div id="iv-warning"></div><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
+ '<small>'+(preview?'Preview only. Photos stay on this device. Stock stays unchanged.':'Review before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
+ '<div hidden id="iv-review"><div id="iv-result"></div><div id="iv-sum"></div><details id="iv-edit"><summary>Edit details</summary><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
+ '<button id="iv-add">+ Add missing item</button><div id="iv-warning"></div></details><details id="iv-original"><summary>View photo</summary><img alt="Invoice preview"></details><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
  form.parentElement.before(panel);
  const el=k=>panel.querySelector('#iv-'+k), say=s=>el('status').textContent=s;
  if(preview){
-   el('connect').textContent='Drive setup pending';
-   el('post').textContent='Preview only — stock unchanged';
+   el('connect').hidden=el('post').hidden=true;
  }
  let user,photo,url,digest,products=[],suppliers=[],seq=0,workerLib,inFlight=false;
  const allowed=()=>usuarioActual?.accounting && canAccess('compras');
  const interpret=text=>invoiceDraft.extract(text,products,suppliers);
- const resetPen=window.invoiceHandwriting?.(panel,panel.querySelector('img'),(key,value,auto=false)=>{
-   if(!allowed()||!value||inFlight)return 'Check the text first.';
-   if(key==='line'){
-     const guess=interpret(value)?.item||invoiceInk.parse(value)||{label:value};
-     if(auto&&[...el('lines').querySelectorAll('[name=id]')].some(x=>x.value===guess.id))return 'Already listed. Review this line.';
-     if(auto&&el('lines').children.length>=200)return 'Review the item limit.';
-     line(guess);update();return;
-   }
-   const input=el('header').querySelector('[name="'+key+'"]');
-   if(auto&&input.value)return 'Check the existing value first.';
-   if(key==='date')value=readPurchaseInvoice(value,[],[]).date||'';
-   if(key==='vendor'){
-     const hits=[...input.options].filter(o=>o.value&&o.value.toLowerCase()===value.toLowerCase());
-     if(hits.length!==1)return 'No unique supplier. Choose the supplier below.';
-     value=hits[0].value;
-   }
-   if(key==='tax'||key==='total'){
-     if(!/^\$?\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?$/.test(value))return 'Check the dollar amount first.';
-     value=value.replace(/[$,\s]/g,'');
-   }
-   if(!value)return 'Check the date. Use MM/DD/YYYY.';
-   if(input.value&&input.value!==value&&!confirm('Replace the existing '+key+' with '+value+'?'))return 'Value unchanged.';
-   input.value=value;update();
- },interpret);
+ const resetPen=window.invoiceHandwriting?.(panel.querySelector('img'),interpret,say);
+ let store='',expectedSubtotal,uncertain=false;
  function clear(){
    resetPen?.();
    seq++;photo=null;digest=null;products=[];suppliers=[];URL.revokeObjectURL(url);url=null;
-   panel.querySelector('img').removeAttribute('src');panel.querySelector('pre').textContent='';
+   panel.querySelector('img').removeAttribute('src');store='';expectedSubtotal=undefined;uncertain=false;el('clear').hidden=true;el('edit').open=el('original').open=false;el('result').replaceChildren();
    for(const id of ['lines','header','warning','sum'])el(id).replaceChildren();
    el('review').hidden=true;el('file').value=el('camera').value='';say('');
  }
@@ -76,13 +48,23 @@
    const canvas=document.createElement('canvas');canvas.width=image.naturalWidth*scale;canvas.height=image.naturalHeight*scale;
    const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
    ctx.drawImage(image,0,0,canvas.width,canvas.height);
-   let hasGrid=false;
+   let hasGrid=false,bands=[];
    if(window.prepareInvoice){
      const d=ctx.getImageData(0,0,canvas.width,canvas.height).data;
      const gray=new Uint8Array(d.length/4);
      for(let i=0;i<gray.length;i++)gray[i]=Math.round(.2126*d[i*4]+.7152*d[i*4+1]+.0722*d[i*4+2]);
      const {out,W,H,grid}=prepareInvoice(gray,canvas.width,canvas.height);
      hasGrid=grid;
+     if(grid){
+       const rules=[];
+       for(let y=0;y<canvas.height;y++){
+         let n=0;
+         for(let x=0;x<canvas.width;x++)if(gray[y*canvas.width+x]<231)n++;
+         if(n>canvas.width*.66)rules.push(Math.round(y*H/canvas.height));
+       }
+       const top=rules.find(y=>y>H*.08&&y<H*.65),bottom=rules.filter(y=>y>H*.55).at(-1);
+       if(top&&bottom&&bottom>top+H*.16)bands=[[0,top],[top,bottom],[bottom,H]];
+     }
      canvas.width=W;canvas.height=H;
      const raster=ctx.createImageData(W,H),dest=raster.data;
      for(let i=0;i<out.length;i++){
@@ -96,10 +78,10 @@
      await w.setParameters({tessedit_pageseg_mode:'6'});
      const raw=(await w.recognize(canvas)).data.text;
      const rate=text=>{
-       const r=window.readSupplierTable?.(text,[],[]);
-       return r?(r.total?1000:0)+r.items.length*10+Number(!!r.number):0;
+       const r=window.readSupplierTable?.(text,[],[])||readPurchaseInvoice(text,[],[]);
+       return r?(r.total&&r.items.length&&r.tax!=null&&r.items.reduce((v,x)=>v+Math.round(x.qty*x.unit*100),0)+r.tax===r.total?1000:0)+r.items.length*10+Number(!!r.number):0;
      };
-     if(!hasGrid||ticket!==seq||rate(raw)>=1000)return raw;
+     if(ticket!==seq||rate(raw)>=1000||(!hasGrid&&!/SHIPPED|UNIT PRICE|EXTENDED/i.test(raw)))return raw;
      say('Checking the invoice table with a second contrast setting…');
      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
      for(let i=0;i<pixels.data.length;i+=4){
@@ -108,7 +90,23 @@
      }
      ctx.putImageData(pixels,0,0);
      const retry=(await w.recognize(canvas)).data.text;
-     return rate(retry)>rate(raw)?retry:raw;
+     let best=rate(retry)>rate(raw)?retry:raw;
+     if(ticket===seq&&rate(best)<1000&&bands.length){
+       const pieces=[];
+       for(const [y,end] of bands){
+         if(ticket!==seq)return '';
+         if(end-y<10)continue;
+         pieces.push((await w.recognize(canvas,{rectangle:{left:0,top:y,width:canvas.width,height:end-y}})).data.text);
+       }
+       const split=pieces.join('\n');
+       if(rate(split)>rate(best))best=split;
+     }
+     if(ticket===seq&&rate(best)<1000){
+       await w.setParameters({tessedit_pageseg_mode:'4',preserve_interword_spaces:'1'});
+       const columns=(await w.recognize(canvas)).data.text;
+       if(rate(columns)>rate(best))best=columns;
+     }
+     return best;
    }
    finally{await w.terminate()}
  }
@@ -121,7 +119,7 @@
  }
  function line(item={}){
    const row=document.createElement('article'),fields=document.createElement('div'),remove=document.createElement('button');
-   row.textContent=item.label||'Additional item';fields.className='fields';
+   row.invoiceName=item.description||item.label;row.textContent=item.label||'Additional item';fields.className='fields';
    field(fields,'id','Material','',item.id,products.map(p=>[p.id,[p.sku,p.nombre].filter(Boolean).join(' · ')]));
    field(fields,'qty','Quantity','number',item.qty);field(fields,'unit','Unit cost ($)','number',item.unit);
    remove.textContent='Remove';remove.onclick=()=>{row.remove();update()};fields.append(remove);row.append(fields);el('lines').append(row);
@@ -133,9 +131,25 @@
    const doc=read(el('header'));doc.digest=digest;doc.items=[...el('lines').children].map(read);
    doc.tax=Math.round(doc.tax*100);doc.total=Math.round(doc.total*100);
    const sub=doc.items.reduce((s,x)=>s+Math.round(x.qty*Math.round(x.unit*10000)/100),0);
-   const ok=doc.items.length>0 && doc.items.length<=200 && doc.total===doc.tax+sub && sub>0 &&
-    [...el('review').querySelectorAll('input,select')].every(x=>x.checkValidity()&&x.value.trim());
-   el('sum').textContent='Items: '+doc.items.length+' · Subtotal $'+(Number.isFinite(sub)?usd(sub):'—')+(ok?' · Total verified':' · Check missing fields, quantities, tax and total.');
+   const balanced=doc.items.length>0&&doc.items.length<=200&&doc.total===doc.tax+sub&&sub>0&&
+     (expectedSubtotal==null||expectedSubtotal===sub)&&doc.items.every(i=>i.qty>0&&i.unit>=0);
+   const ok=balanced&&[...el('review').querySelectorAll('input,select')].every(x=>x.checkValidity()&&x.value.trim());
+   const result=el('result');result.replaceChildren();
+   const money=n=>Number.isFinite(n)?'$'+usd(n):'—';
+   function pair(name,value){
+     const row=document.createElement('div'),a=document.createElement('span'),b=document.createElement('b');
+     a.textContent=name;b.textContent=value||'—';row.append(a,b);result.append(row);
+   }
+   pair('Store',doc.vendor||store);pair('Invoice #',doc.number);
+   if(!doc.items.length)pair('Materials','—');
+   doc.items.forEach((item,i)=>{
+     const name=products.find(p=>String(p.id)===item.id)?.nombre||el('lines').children[i].invoiceName||'Material';
+     pair(name,(item.qty||'—')+' × '+money(item.unit*100)+' = '+money(Math.round(item.qty*Math.round(item.unit*10000)/100)));
+   });
+   pair('Subtotal',money(doc.items.length?sub:NaN));pair('Sales tax',money(doc.tax));pair('Total',money(doc.total));
+   const missing=[!doc.vendor&&!store&&'store',!doc.number&&'invoice number',(!doc.items.length||doc.items.some(i=>!(i.qty>0&&i.unit>=0)))&&'materials and prices',!Number.isFinite(doc.tax)&&'tax',!Number.isFinite(doc.total)&&'total'].filter(Boolean);
+   el('sum').textContent=missing.length?'Check '+missing.join(', ')+'.':!balanced?'Amounts do not match. Check the invoice.':uncertain?'Totals match. Check the suggested values.':'Subtotal + tax matches the total.';
+   if(!preview&&!ok)el('edit').open=true;
    el('post').disabled=preview||inFlight||!ok||!invoiceDrive.connected()||!allowed();
    return ok?doc:null;
  }
@@ -144,13 +158,11 @@
    clear();const ticket=seq;
    if(!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type)||file.size>20*1024*1024)return say('Choose a supported photo up to 20 MB.');
    photo=file;url=URL.createObjectURL(file);panel.querySelector('img').src=url;
-   const mode=el('mode').value||'auto';
-   say('Reading on this device. The first scan downloads the OCR model…');
+   el('clear').hidden=false;say('Reading invoice…');
    const readPhoto=async()=>{
-     if(mode==='blue'||mode==='dark'){await panel.querySelector('img').decode();return ''}
      try{return await recognize(file,ticket)}
      catch(error){
-       if(mode!=='auto'||ticket!==seq)throw error;
+       if(ticket!==seq)throw error;
        await panel.querySelector('img').decode();
        return '';
      }
@@ -163,8 +175,28 @@
      products=stock.data;suppliers=vendors;
      const basic=readPurchaseInvoice(raw,products,vendors);
      const table=window.readSupplierTable?.(raw,products,vendors);
-     const x=table ? {...table,date:basic.date} : basic;
-     panel.querySelector('pre').textContent=raw;
+     const x=table ? {...table,date:basic.date,number:table.number||basic.number,vendor:table.vendor||basic.vendor} : basic;
+     const printed=/SHIPPED|UNIT PRICE|EXTENDED|INVOICE[- ]CHARGE/i.test(raw);
+     if(!x.items.length&&resetPen&&!printed){
+       const suggestions=await resetPen.start();
+       if(ticket!==seq||!allowed())return;
+       uncertain=true;
+       const conflict=new Set();
+       for(const {key,value,item} of suggestions){
+         if(key==='line'){x.items.push(item);continue}
+         const v=['tax','total'].includes(key)?Math.round(Number(value)*100):value;
+         if(x[key]!=null&&x[key]!==v)conflict.add(key);
+         else x[key]=v;
+       }
+       for(const k of conflict)delete x[k];
+     }
+     store=x.store||(/\bM[C0O]COY['’‘. ]*S\b/i.test(raw)?"McCoy's":'');
+     if(!store&&!x.vendor){
+       const name=raw.split(/\r?\n/).slice(0,5).map(s=>s.trim()).find(s=>/^[a-z][a-z &.'’-]{3,48}$/i.test(s)&&/\b(?:hardware|supply|lumber|depot|tools|materials|market|store|inc|llc)\b/i.test(s));
+       if(name){store=name;uncertain=true}
+     }
+     expectedSubtotal=x.subtotal;
+     uncertain ||= x.warnings.some(w=>!w.startsWith('Choose a catalog'));
      const h=el('header');
      field(h,'vendor','Supplier','',x.vendor,vendors.map(v=>[v.nombre_empresa,v.nombre_empresa]));
      field(h,'number','Invoice #','text',x.number);field(h,'date','Date','date',x.date);
@@ -173,18 +205,11 @@
      if(x.items.length>200)throw Error('Too many items. Use manual entry.');
      x.items.forEach(line);
      el('warning').textContent=x.warnings.join(' • ');el('review').hidden=false;
-     say((preview||invoiceDrive.connected()?'':'Connect Drive to confirm. ')+(x.items.length?x.items.length+' item(s) found. '+(x.items.some(i=>!i.id)?'Match unlinked supplier items to the catalog below. ':'')+'Check each amount against the original.':'No complete lines found. For a handwritten slip, choose Handwritten receipt below the photo.'));
+     say(x.items.length?'':'Could not read the materials. Try a closer photo or edit details.');
      update();
-     if(mode==='blue'||mode==='dark'||(mode==='auto'&&!x.items.length&&!table)){
-       resetPen?.start?.(mode);
-       if(!el('pen').hidden)say('Handwriting review · compare the results with the original. Nothing has been saved.');
-     }
    }catch(e){if(ticket===seq)say('Scan failed. Try a clearer JPG. '+e.message)}
  }
  el('connect').onclick=async()=>{try{await invoiceDrive.connect();el('connect').textContent='Drive connected';say('Purchase Invoices connected.')}catch(e){say(e.message)}update()};
- el('mode').onchange=()=>{
-   if(photo&&!inFlight&&confirm('Rescan this photo? This will clear the current draft.'))scan(photo);
- };
  el('clear').onclick=clear;el('add').onclick=()=>{line();update()};
  el('photo').onclick=()=>el('camera').click();el('choose').onclick=()=>el('file').click();
  for(const k of ['camera','file'])el(k).onchange=e=>scan(e.target.files[0]);

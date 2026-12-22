@@ -6,16 +6,19 @@ function table(raw,products,vendors){
  const lines=raw.toUpperCase().replace(/[|{}()[\]]/g,' ').replace(/[ \t]+/g,' ').split(/\r?\n/).map(x=>x.trim());
  const vendor=/M[C0O]COY['’‘. ]*S/i.test(raw);
  const heading=lines.findIndex(x=>/QUANT|UNIT PRICE|EXTENDED|ITEM NUMBER/.test(x));
- if(!vendor || !(/INVOICE[- ]CHARGE|NET SALES|SHIPPED|UNIT PRICE|EXTENDED/i.test(raw)))return;
+ const layout=/INVOICE[- ]CHARGE/i.test(raw)&&/SHIPPED/i.test(raw)&&/UNIT PRICE|EXTENDED/i.test(raw);
+ if(!vendor&&!layout)return;
+ if(!/INVOICE[- ]CHARGE|NET SALES|SHIPPED|UNIT PRICE|EXTENDED/i.test(raw))return;
  const result={items:[],warnings:[]},warnings=result.warnings;
- const names=vendors.filter(v=>compact(v.nombre_empresa)==='MCCOYS');
+ if(vendor)result.store="McCoy's";
+ const names=vendors.filter(v=>vendor&&/^MCCOYS(?:BUILDINGSUPPLY)?$/.test(compact(v.nombre_empresa)));
  if(names.length===1)result.vendor=names[0].nombre_empresa;
  const ref=raw.match(/\bINV[O0]I(?:C|G)E\s*[:#]?\s*(\d{5,12})\b/i);
  if(ref)result.number=ref[1];
  if(/\bINVOICE[- ]CHARGE\b/i.test(raw))result.payment='Crédito';
  const charges=[];
  for(const row of lines.slice(Math.max(0,heading))){
-   const clean=row.replace(/([0-9])\s*\.\s*(\d\d)/g,'$1.$2').replace(/[$]/g,'');
+   const clean=row.replace(/(\d{6})(\d{8})\b/g,'$1 $2').replace(/\b(\d+)(EA|PC)\b/g,'$1 $2').replace(/([0-9])\s*[/\\]\s*([A-Z]{1,4})(?=\d+\.)/g,'$1/$2 ').replace(/([0-9])\s*\.\s*(\d\d)/g,'$1.$2').replace(/[$]/g,'');
    const m=clean.match(/^([0-9IL]{1,5})\s+([0-9IL]{1,5})\s+[A-Z]{1,4}\s+[0-9OIL]{4,7}\s+(\d{6,12})\s+(.+?)\s+(\d{1,5})\s*[/\\]\s*[A-Z]{1,5}\s+([\d,]+\.\d{2})\s+(?:\d+(?:\.\d+)?\s+)?([\d,]+\.\d{2})\s*[TX*]*$/);
    if(!m)continue;
    const [,ordered,shipped,sku,desc,extended,price,amount]=m;
@@ -24,7 +27,7 @@ function table(raw,products,vendors){
      warnings.push('Check shipped quantity and price for '+sku);continue;
    }
    const matches=products.filter(p=>compact(p.sku)===sku);
-   const item={label:sku+' · '+desc+' · $'+(charge/100).toFixed(2),id:matches.length===1?matches[0].id:'',qty};
+   const item={description:desc,label:sku+' · '+desc+' · $'+(charge/100).toFixed(2),id:matches.length===1?matches[0].id:'',qty};
    if(!item.id)warnings.push('Choose a catalog material for supplier item '+sku+'.');
    if(qty*cost===charge)item.unit=cost/100;
    else warnings.push('Check unit price for '+sku+'. The printed columns disagree.');
@@ -48,6 +51,7 @@ function table(raw,products,vendors){
    break;
  }
  if(!result.total)warnings.push('Check net sales, tax and total. One or more lines may be missing.');
+ if(!vendor&&!result.total)return;
  return result;
 }
 if(typeof module!=='undefined')module.exports=table;else root.readSupplierTable=table;

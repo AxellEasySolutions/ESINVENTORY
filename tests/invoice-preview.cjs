@@ -24,5 +24,5 @@ assert.equal(typeof elements.get('#iv-photo').onclick,'function');
 elements.get('#iv-post').onclick().then(()=>{
  purchaseScan.reset();assert(panel.hidden);console.log('Preview gate checks passed');
 });
-assert.equal(typeof elements.get('#iv-hand').onclick,'function');
-assert.equal(typeof elements.get('#iv-pen-read').onclick,'function');
+assert(!/iv-mode|iv-quality|iv-pen|iv-hand|Recognized text/.test(panel.innerHTML));
+assert(elements.get('#iv-connect').hidden&&elements.get('#iv-post').hidden);
