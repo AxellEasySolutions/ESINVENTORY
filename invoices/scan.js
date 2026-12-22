@@ -1,0 +1,122 @@
+(() => {
+ const form=document.getElementById('purchase-form'), panel=document.createElement('div');
+ panel.className='form-card no-print'; panel.hidden=true;
+ panel.innerHTML='<style>.form-card[hidden]{display:none!important}#invoice-tools{padding:16px;display:grid;gap:12px;color:var(--text-dark)}#invoice-tools button,#invoice-tools a{font:inherit;font-weight:600;border-radius:8px;padding:10px 14px;cursor:pointer;border:1px solid #c5d6ce;background:white;color:#155646}#invoice-tools button.primary{background:#145745;color:white}#invoice-tools button:disabled{opacity:.5;cursor:default}#invoice-tools .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#invoice-tools label{display:grid;gap:4px;font-size:13px;font-weight:600;min-width:0}#invoice-tools :is(input,select){padding:10px;border:1px solid #becfc8;border-radius:6px;width:100%;min-width:0;background:white;color:#18342c;font-size:16px}#invoice-tools .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,176px),1fr));gap:10px}#invoice-tools article{border-top:1px solid #dde6e0;padding:12px 0;overflow-wrap:anywhere}#invoice-tools img{width:100%;max-height:340px;object-fit:contain}#invoice-tools pre{white-space:pre-wrap;overflow-wrap:anywhere}#invoice-tools [role=status]{font-size:14px;color:#774306}</style>'+
+ '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><a href="https://drive.google.com/drive/folders/1zpE3px4URfo-c7_LAdVKXWhNOxzLWRjv" target="_blank" rel="noopener">Purchase Invoices ↗</a></div>'+
+ '<div class="bar"><button id="iv-connect" disabled>Connect Drive</button><button id="iv-photo" class="primary">Take photo</button><button id="iv-choose">Choose image</button><button id="iv-clear">Clear</button></div>'+
+ '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="image/*" id="iv-file">'+
+ '<small>US dates · USD · One invoice per photo. Review all items before confirming. The original goes to Google Drive.</small><div id="iv-status" role="status"></div>'+
+ '<div hidden id="iv-review"><img alt="Invoice preview"><details><summary>Recognized text</summary><pre></pre></details><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
+ '<button id="iv-add">+ Add missing item</button><p id="iv-sum"></p><div id="iv-warning"></div><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
+ form.parentElement.before(panel);
+ const el=k=>panel.querySelector('#iv-'+k), say=s=>el('status').textContent=s;
+ let user,photo,url,digest,products=[],seq=0,workerLib,inFlight=false;
+ const allowed=()=>usuarioActual?.accounting && canAccess('compras');
+ function clear(){
+   seq++;photo=null;digest=null;products=[];URL.revokeObjectURL(url);url=null;
+   panel.querySelector('img').removeAttribute('src');panel.querySelector('pre').textContent='';
+   for(const id of ['lines','header','warning','sum'])el(id).replaceChildren();
+   el('review').hidden=true;el('file').value=el('camera').value='';say('');
+ }
+ function refresh(){
+   if(!allowed()||user!==usuarioActual){clear();invoiceDrive.clear();user=usuarioActual;el('connect').textContent='Connect Drive'}
+   panel.hidden=!allowed();
+   if(!panel.hidden)invoiceDrive.init().then(()=>el('connect').disabled=false).catch(e=>say(e.message));
+ }
+ window.purchaseScan={refresh,reset(){clear();user=null;invoiceDrive.clear();panel.hidden=true}};
+ function ocrLib(){
+   if(!workerLib)workerLib=new Promise((ok,fail)=>{
+     const script=document.createElement('script');script.src='https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
+     script.onload=ok;script.onerror=()=>{workerLib=null;fail(Error('Could not download the OCR reader.'))};document.head.append(script);
+   });
+   return workerLib;
+ }
+ async function recognize(file,ticket){
+   await ocrLib();
+   const image=panel.querySelector('img');await image.decode();
+   if(ticket!==seq)return '';
+   const scale=Math.min(1,2600/Math.max(image.naturalWidth,image.naturalHeight));
+   const canvas=document.createElement('canvas');canvas.width=image.naturalWidth*scale;canvas.height=image.naturalHeight*scale;
+   const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+   ctx.filter='grayscale(100%) contrast(120%)';ctx.drawImage(image,0,0,canvas.width,canvas.height);
+   const w=await Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',
+     corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int'});
+   try{await w.setParameters({tessedit_pageseg_mode:'6'});return (await w.recognize(canvas)).data.text}
+   finally{await w.terminate()}
+ }
+ function field(parent,key,name,type,value,options){
+   const label=document.createElement('label'),input=document.createElement(options?'select':'input');
+   label.textContent=name;
+   if(options){input.add(new Option('Check '+name.toLowerCase(),''));for(const [v,n] of options)input.add(new Option(n,v))}
+   else {input.type=type;if(type==='number'){input.min=key==='qty'?1:0;input.step=key==='qty'?1:key==='unit'?0.0001:0.01}}
+   input.required=true;input.name=key;input.value=value??'';label.append(input);parent.append(label);
+ }
+ function line(item={}){
+   const row=document.createElement('article'),fields=document.createElement('div'),remove=document.createElement('button');
+   row.textContent=item.label||'Additional item';fields.className='fields';
+   field(fields,'id','Material','',item.id,products.map(p=>[p.id,[p.sku,p.nombre].filter(Boolean).join(' · ')]));
+   field(fields,'qty','Quantity','number',item.qty);field(fields,'unit','Unit cost ($)','number',item.unit);
+   remove.textContent='Remove';remove.onclick=()=>{row.remove();update()};fields.append(remove);row.append(fields);el('lines').append(row);
+ }
+ const usd=v=>(v/100).toFixed(2);
+ function read(parent){return Object.fromEntries([...parent.querySelectorAll('[name]')].map(x=>[x.name,x.type==='number'?x.valueAsNumber:x.value.trim()]))}
+ function update(){
+   if(el('review').hidden)return;
+   const doc=read(el('header'));doc.digest=digest;doc.items=[...el('lines').children].map(read);
+   doc.tax=Math.round(doc.tax*100);doc.total=Math.round(doc.total*100);
+   const sub=doc.items.reduce((s,x)=>s+Math.round(x.qty*Math.round(x.unit*10000)/100),0);
+   const ok=doc.items.length>0 && doc.items.length<=200 && doc.total===doc.tax+sub && sub>0 &&
+    [...el('review').querySelectorAll('input,select')].every(x=>x.checkValidity()&&x.value.trim());
+   el('sum').textContent='Items: '+doc.items.length+' · Subtotal $'+(Number.isFinite(sub)?usd(sub):'—')+(ok?' · Total verified':' · Check missing fields, quantities, tax and total.');
+   el('post').disabled=inFlight||!ok||!invoiceDrive.connected()||!allowed();
+   return ok?doc:null;
+ }
+ async function scan(file){
+   if(!file||inFlight||!allowed())return;
+   clear();const ticket=seq;
+   if(!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type)||file.size>20*1024*1024)return say('Choose a supported photo up to 20 MB.');
+   photo=file;url=URL.createObjectURL(file);panel.querySelector('img').src=url;
+   say('Reading on this device. The first scan downloads the OCR model…');
+   try{
+     const [raw,stock,vendors,hash]=await Promise.all([recognize(file,ticket),_supabase.from('productos').select('id,sku,nombre').order('nombre'),directoryOptions('proveedores'),file.arrayBuffer().then(b=>crypto.subtle.digest('SHA-256',b))]);
+     if(ticket!==seq||!allowed())return;
+     if(stock.error)throw stock.error;
+     digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+     products=stock.data; const x=readPurchaseInvoice(raw,products,vendors);
+     panel.querySelector('pre').textContent=raw;
+     const h=el('header');
+     field(h,'vendor','Supplier','',x.vendor,vendors.map(v=>[v.nombre_empresa,v.nombre_empresa]));
+     field(h,'number','Invoice #','text',x.number);field(h,'date','Date','date',x.date);
+     field(h,'payment','Payment','',x.payment,[['Pagada','Paid'],['Pendiente','Pending'],['Crédito','Credit']]);
+     for(const key of ['tax','total'])field(h,key,key==='tax'?'Tax ($)':'Invoice total ($)','number',x[key]==null?'':usd(x[key]));
+     if(x.items.length>200)throw Error('Too many items. Use manual entry.');
+     x.items.forEach(line);
+     el('warning').textContent=x.warnings.join(' • ');el('review').hidden=false;
+     say((invoiceDrive.connected()?'':'Connect Drive to confirm. ')+(x.items.length?'Check every item against the original.':'No complete lines found. Retake the photo or add missing items.'));
+     update();
+   }catch(e){if(ticket===seq)say('Scan failed. Try a clearer JPG. '+e.message)}
+ }
+ el('connect').onclick=async()=>{try{await invoiceDrive.connect();el('connect').textContent='Drive connected';say('Purchase Invoices connected.')}catch(e){say(e.message)}update()};
+ el('clear').onclick=clear;el('add').onclick=()=>{line();update()};
+ el('photo').onclick=()=>el('camera').click();el('choose').onclick=()=>el('file').click();
+ for(const k of ['camera','file'])el(k).onchange=e=>scan(e.target.files[0]);
+ el('review').oninput=update;
+ el('post').onclick=async()=>{
+   const doc=update();if(!doc||inFlight||!invoiceDrive.connected()||!allowed())return;
+   const ticket=seq;inFlight=true;panel.inert=true;say('Checking invoice…');
+   const post=async check=>{
+     if(ticket!==seq||!allowed())throw Error('Access changed.');
+     const r=await _supabase.rpc('inventory_invoice',{p_doc:doc,p_check:check});
+     if(r.error)throw r.error;
+     if(check?!r.data?.valid:r.data?.recorded!==doc.items.length)throw Error('Check purchase history before retrying.');
+   };
+   try{
+     await post(true);if(ticket!==seq)return;
+     say('Saving original in Drive…');doc.file=await invoiceDrive.save(photo,doc);
+     await post(false);if(ticket!==seq)return;
+     clear();say('Purchase recorded. Stock updated. Sales tax pending review.');cargarDatos();
+   }catch(e){if(ticket===seq)say((doc.file?'Photo saved. Check purchase history before retrying. ':'')+e.message)}
+   finally{inFlight=false;panel.inert=false;update()}
+ };
+ refresh();
+})();

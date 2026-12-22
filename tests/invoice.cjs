@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'),read=require('../invoices/read.js');
+const products=[{id:'1',nombre:'Pine',sku:'P123'},{id:'2',nombre:'Cement',sku:'CM12'}];
+const vendors=[{nombre_empresa:'West Hardware'}];
+const sample=['WEST HARDWARE','Invoice # AB-1002','Date: 12/21/2026','P123 Pine 2 $10.00 $20.00','3 Cement 5.00 15.00','Subtotal 35.00','Sales Tax $2.89','TOTAL $37.89','Paid in full'].join('\n');
+let x=read(sample,products,vendors);
+assert.deepEqual([x.vendor,x.number,x.date,x.payment,x.total,x.tax],['West Hardware','AB-1002','2026-12-21','Pagada',3789,289]);
+assert.deepEqual(x.items.map(i=>[i.id,i.qty,i.unit]),[['1',2,10],['2',3,5]]);
+assert.equal(x.warnings.length,0);
+assert.equal(read(sample.replace('20.00','25.00'),products,vendors).warnings.length,1);
+assert.equal(read(sample,[],[]).items[0].id,'');
+assert.equal(read(sample.replace('12/21','02/31'),products,vendors).date,undefined);
+assert.equal(read('',[],[]).items.length,0);
+assert.equal(read('Pine 1 2.00 2.00',[...products,...products],vendors).items[0].id,'');
+console.log('Invoice parser tests passed');

@@ -11,7 +11,7 @@ const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
     const url = new URL(typeof input === 'string' ? input : input.url || input.href);
     if (url.origin !== SUPABASE_URL || !url.pathname.startsWith('/rest/v1/')) return fetch(input, init);
     const path = url.pathname.slice('/rest/v1/'.length);
-    if (path.startsWith('rpc/') && !['inventory_submit_request','inventory_directory_names','registrar_devolucion_parcial'].includes(path.slice(4))) return fetch(input, init);
+    if (path.startsWith('rpc/') && !['inventory_invoice','inventory_submit_request','inventory_directory_names','registrar_devolucion_parcial'].includes(path.slice(4))) return fetch(input, init);
     const headers = new Headers(init.headers);
     headers.set('x-inventory-session', await inventorySession());
     return fetch(input, {...init, headers});
@@ -197,6 +197,7 @@ async function iniciarSesion(e) {
 }
 
 function cerrarSesion() {
+  window.purchaseScan?.reset();
   clearWebSession();
   finishRequestEdit(false);
   document.getElementById('vehicle-tracking-dialog')?.close();
@@ -1154,7 +1155,7 @@ function renderizarControlTaxes() {
     return `
       <tr>
         <td>${compraFechaTexto(c)}</td>
-        <td><b>${escaparHTMLCompra(c.factura)}</b></td>
+        <td><b>${escaparHTMLCompra(c.factura)}</b>${/^https:\/\/drive\.google\.com\/open\?id=[A-Za-z0-9_-]{10,180}$/.test(c.notas || '') ? ' <a target="_blank" rel="noopener" href="'+escaparHTMLCompra(c.notas)+'">View original ↗</a>' : ''}</td>
         <td>${escaparHTMLCompra(c.productos?.nombre || 'General')}</td>
         <td>${escaparHTMLCompra(c.proveedor)}</td>
         <td>${escaparHTMLCompra(c.cantidad)}</td>
@@ -4014,6 +4015,7 @@ function fallbackTab() {
 function applyInventoryAccess() {
   window.materialReview?.access();
   window.esAssistant?.access();
+  window.purchaseScan?.refresh();
   document.querySelectorAll('[data-access]').forEach(el => { el.hidden = !canAccess(el.dataset.access); });
   const active = document.querySelector('.tab-content.active');
   if (!active || !canAccess(active.id.slice(4))) switchTab(fallbackTab());
