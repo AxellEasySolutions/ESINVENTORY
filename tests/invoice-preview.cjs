@@ -1,0 +1,25 @@
+const assert=require('node:assert/strict');
+global.window=global;
+const elements=new Map();
+const node=()=>({textContent:'',replaceChildren(){},removeAttribute(){},querySelector(k){if(!elements.has(k))elements.set(k,node());return elements.get(k)}});
+let panel;
+global.document={getElementById:()=>({parentElement:{before(p){panel=p}}}),createElement:node};
+global.usuarioActual=null;
+global.canAccess=s=>s==='compras';
+require('../invoices/google.js');
+require('../invoices/scan.js');
+assert(panel.hidden);
+global.usuarioActual={accounting:false};
+purchaseScan.refresh();
+assert(panel.hidden);
+global.usuarioActual={accounting:true};
+purchaseScan.refresh();
+assert(!panel.hidden);
+assert(panel.innerHTML.includes('Take Photo')&&panel.innerHTML.includes('Choose Image'));
+assert(panel.innerHTML.includes('Preview only.'));
+assert(panel.innerHTML.includes('id="iv-post" disabled'));
+assert(panel.innerHTML.includes('id="iv-connect" disabled'));
+assert.equal(typeof elements.get('#iv-photo').onclick,'function');
+elements.get('#iv-post').onclick().then(()=>{
+ purchaseScan.reset();assert(panel.hidden);console.log('Preview gate checks passed');
+});

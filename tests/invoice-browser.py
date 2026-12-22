@@ -8,7 +8,7 @@ with sync_playwright() as pw:
  page.route('https://test.invalid/',lambda r:r.fulfill(content_type='text/html',body='<div><form id="purchase-form"></form></div>'))
  page.goto('https://test.invalid/')
  page.evaluate("""() => {
- window.usuarioActual={accounting:true};window.canAccess=()=>true;
+ window.invoiceDriveConfig={clientId:'mock',pickerKey:'mock',projectNumber:'mock'};window.usuarioActual={accounting:true};window.canAccess=()=>true;
  window.directoryOptions=async()=>[{nombre_empresa:'West Hardware'}];
  window.cargarDatos=()=>{};window.calls=[];
  window.invoiceDrive={clear(){},init:async()=>{},connect:async()=>{},connected:()=>true,save:async()=>{calls.push('drive');return 'test_drive_id'}};

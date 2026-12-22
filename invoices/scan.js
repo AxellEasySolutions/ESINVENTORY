@@ -1,15 +1,20 @@
 (() => {
+ const preview=!window.invoiceDriveConfig?.clientId || !window.invoiceDriveConfig?.pickerKey || !window.invoiceDriveConfig?.projectNumber;
  const form=document.getElementById('purchase-form'), panel=document.createElement('div');
  panel.className='form-card no-print'; panel.hidden=true;
  panel.innerHTML='<style>.form-card[hidden]{display:none!important}#invoice-tools{padding:16px;display:grid;gap:12px;color:var(--text-dark)}#invoice-tools button,#invoice-tools a{font:inherit;font-weight:600;border-radius:8px;padding:10px 14px;cursor:pointer;border:1px solid #c5d6ce;background:white;color:#155646}#invoice-tools button.primary{background:#145745;color:white}#invoice-tools button:disabled{opacity:.5;cursor:default}#invoice-tools .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#invoice-tools label{display:grid;gap:4px;font-size:13px;font-weight:600;min-width:0}#invoice-tools :is(input,select){padding:10px;border:1px solid #becfc8;border-radius:6px;width:100%;min-width:0;background:white;color:#18342c;font-size:16px}#invoice-tools .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,176px),1fr));gap:10px}#invoice-tools article{border-top:1px solid #dde6e0;padding:12px 0;overflow-wrap:anywhere}#invoice-tools img{width:100%;max-height:340px;object-fit:contain}#invoice-tools pre{white-space:pre-wrap;overflow-wrap:anywhere}#invoice-tools [role=status]{font-size:14px;color:#774306}</style>'+
  '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><a href="https://drive.google.com/drive/folders/1zpE3px4URfo-c7_LAdVKXWhNOxzLWRjv" target="_blank" rel="noopener">Purchase Invoices ↗</a></div>'+
- '<div class="bar"><button id="iv-connect" disabled>Connect Drive</button><button id="iv-photo" class="primary">Take photo</button><button id="iv-choose">Choose image</button><button id="iv-clear">Clear</button></div>'+
+ '<div class="bar"><button id="iv-connect" disabled>Connect Drive</button><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Image</button><button id="iv-clear">Clear</button></div>'+
  '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="image/*" id="iv-file">'+
- '<small>US dates · USD · One invoice per photo. Review all items before confirming. The original goes to Google Drive.</small><div id="iv-status" role="status"></div>'+
+ '<small>US dates · USD · One invoice per photo. '+(preview?'Preview only. Photos stay on this device. Drive uploads and stock changes are disabled.':'Review all items before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
  '<div hidden id="iv-review"><img alt="Invoice preview"><details><summary>Recognized text</summary><pre></pre></details><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
  '<button id="iv-add">+ Add missing item</button><p id="iv-sum"></p><div id="iv-warning"></div><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
  form.parentElement.before(panel);
  const el=k=>panel.querySelector('#iv-'+k), say=s=>el('status').textContent=s;
+ if(preview){
+   el('connect').textContent='Drive setup pending';
+   el('post').textContent='Preview only — stock unchanged';
+ }
  let user,photo,url,digest,products=[],seq=0,workerLib,inFlight=false;
  const allowed=()=>usuarioActual?.accounting && canAccess('compras');
  function clear(){
@@ -19,9 +24,9 @@
    el('review').hidden=true;el('file').value=el('camera').value='';say('');
  }
  function refresh(){
-   if(!allowed()||user!==usuarioActual){clear();invoiceDrive.clear();user=usuarioActual;el('connect').textContent='Connect Drive'}
+   if(!allowed()||user!==usuarioActual){clear();invoiceDrive.clear();user=usuarioActual;if(!preview)el('connect').textContent='Connect Drive'}
    panel.hidden=!allowed();
-   if(!panel.hidden)invoiceDrive.init().then(()=>el('connect').disabled=false).catch(e=>say(e.message));
+   if(!panel.hidden&&!preview)invoiceDrive.init().then(()=>el('connect').disabled=false).catch(e=>say(e.message));
  }
  window.purchaseScan={refresh,reset(){clear();user=null;invoiceDrive.clear();panel.hidden=true}};
  function ocrLib(){
@@ -33,6 +38,7 @@
  }
  async function recognize(file,ticket){
    await ocrLib();
+   if(ticket!==seq)return '';
    const image=panel.querySelector('img');await image.decode();
    if(ticket!==seq)return '';
    const scale=Math.min(1,2600/Math.max(image.naturalWidth,image.naturalHeight));
@@ -68,7 +74,7 @@
    const ok=doc.items.length>0 && doc.items.length<=200 && doc.total===doc.tax+sub && sub>0 &&
     [...el('review').querySelectorAll('input,select')].every(x=>x.checkValidity()&&x.value.trim());
    el('sum').textContent='Items: '+doc.items.length+' · Subtotal $'+(Number.isFinite(sub)?usd(sub):'—')+(ok?' · Total verified':' · Check missing fields, quantities, tax and total.');
-   el('post').disabled=inFlight||!ok||!invoiceDrive.connected()||!allowed();
+   el('post').disabled=preview||inFlight||!ok||!invoiceDrive.connected()||!allowed();
    return ok?doc:null;
  }
  async function scan(file){
@@ -92,7 +98,7 @@
      if(x.items.length>200)throw Error('Too many items. Use manual entry.');
      x.items.forEach(line);
      el('warning').textContent=x.warnings.join(' • ');el('review').hidden=false;
-     say((invoiceDrive.connected()?'':'Connect Drive to confirm. ')+(x.items.length?'Check every item against the original.':'No complete lines found. Retake the photo or add missing items.'));
+     say((preview||invoiceDrive.connected()?'':'Connect Drive to confirm. ')+(x.items.length?'Check every item against the original.':'No complete lines found. Retake the photo or add missing items.'));
      update();
    }catch(e){if(ticket===seq)say('Scan failed. Try a clearer JPG. '+e.message)}
  }
@@ -102,6 +108,7 @@
  for(const k of ['camera','file'])el(k).onchange=e=>scan(e.target.files[0]);
  el('review').oninput=update;
  el('post').onclick=async()=>{
+   if(preview)return;
    const doc=update();if(!doc||inFlight||!invoiceDrive.connected()||!allowed())return;
    const ticket=seq;inFlight=true;panel.inert=true;say('Checking invoice…');
    const post=async check=>{
