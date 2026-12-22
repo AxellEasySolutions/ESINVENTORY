@@ -734,6 +734,7 @@ function replaceInventoryOptions(select, options) {
 }
 
 function poblarSelectProductos(productos) {
+  window.materialReview?.setCatalog(productos);
   const selectMov = document.getElementById('mov-producto');
   const selectCompra = document.getElementById('compra-producto');
   const selectSalida = document.getElementById('salida-producto');
@@ -762,6 +763,7 @@ function poblarSelectProductos(productos) {
       if (Number(product.stock_actual) <= 0) {
         const option = new Option('* ' + product.nombre + (product.sku ? ' — ' + product.sku : ''), product.id);
         option.dataset.name = product.nombre;
+        option.dataset.sku = product.sku;
         external.add(option);
       }
     }
@@ -1981,6 +1983,7 @@ function toggleExternalName(focus = true) {
   const input = document.getElementById('external-name');
   input.hidden = document.getElementById('external-select').value !== 'custom';
   if (focus && !input.hidden) input.focus();
+  window.materialReview?.suggest();
 }
 
 function addExternalMaterial() {
@@ -1995,7 +1998,7 @@ function addExternalMaterial() {
   const total = (existing?.cantidad || 0) + qty.valueAsNumber;
   if (total > 2147483647) return alert('Quantity is too large.');
   if (existing) existing.cantidad = total;
-  else listaRequestTemp.push({ producto_id: null, external_name: name, sku: '—', nombre: '* ' + name,
+  else listaRequestTemp.push({ producto_id: null, external_name: name, sku: select.selectedOptions[0]?.dataset.sku || '—', nombre: '* ' + name,
     categoria: 'External purchase', cantidad: total });
   select.selectedIndex = 0;
   input.value = qty.value = '';
@@ -2011,7 +2014,7 @@ function requestText(value) {
 
 function requestSummary(items) {
   return items.map(i => {
-    const label = i.external_name ? '* ' + i.external_name + ' (External purchase)' : i.productos?.nombre || 'Product';
+    const label = i.external_name ? '* ' + (i.external_sku ? i.external_sku+' · ' : '') + i.external_name + ' (External purchase)' : i.productos?.nombre || 'Product';
     return requestText(label) + ': <b>' + requestText(i.cantidad) + ' units</b>';
   }).join('<br>') || 'No items';
 }
@@ -2077,7 +2080,7 @@ async function editMaterialRequest(id) {
   requestEdit = {r, draft:listaRequestTemp, values:requestFields.map(id=>requestField(id).value)};
   listaRequestTemp = r.request_items.map(i=>({
     producto_id:i.producto_id, external_name:i.external_name, cantidad:i.cantidad,
-    sku:i.productos?.sku || '—', nombre:i.external_name ? '* '+i.external_name : i.productos?.nombre || 'Unavailable',
+    sku:i.external_sku || i.productos?.sku || '—', nombre:i.external_name ? '* '+i.external_name : i.productos?.nombre || 'Unavailable',
     categoria:i.external_name ? 'External purchase' : i.productos?.categoria || 'General'
   }));
   fillRequestFields([r.obra_destino,r.solicitante,r.entrega_programada?.slice(0,16),r.notas]);
@@ -2221,7 +2224,7 @@ async function guardarRequestYNotificar() {
   const items = listaRequestTemp.map(item => ({
     request_id: req.id,
     producto_id: item.producto_id,
-    ...(item.external_name ? { external_name: item.external_name } : {}),
+    ...(item.external_name ? { external_name: item.external_name, external_sku: item.sku==='—'?null:item.sku } : {}),
     cantidad: item.cantidad
   }));
   const { error: itemsError } = await _supabase.from('request_items').insert(items);
@@ -2233,6 +2236,7 @@ async function guardarRequestYNotificar() {
       : 'Unable to save requested materials: ' + itemsError.message);
   }
 
+  window.materialReview?.refresh();
   for (const item of items) {
     if (!item.producto_id) continue;
     const { data: prod } = await _supabase.from('productos').select('stock_actual').eq('id', item.producto_id).single();
@@ -3962,6 +3966,7 @@ function fallbackTab() {
 }
 
 function applyInventoryAccess() {
+  window.materialReview?.access();
   document.querySelectorAll('[data-access]').forEach(el => { el.hidden = !canAccess(el.dataset.access); });
   const active = document.querySelector('.tab-content.active');
   if (!active || !canAccess(active.id.slice(4))) switchTab(fallbackTab());
