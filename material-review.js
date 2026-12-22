@@ -62,6 +62,25 @@ window.materialReview = (() => {
   function button(parent,label,handler){
     const b=el(parent,'button',label);b.type='button';b.onclick=handler;return b;
   }
+  // Device preference only. Never persist names, searches, or account data.
+  const preference='es.materialSearch.multilingual-e5-small.q8';
+  let enabled=false,failed=false,cacheCheck;
+  try{enabled=localStorage.getItem(preference)==='on';}catch{}
+  function remember(){
+    enabled=true;
+    try{localStorage.setItem(preference,'on');}catch{}
+  }
+  async function alreadyDownloaded(){
+    // Recognize installs from before the preference was added, without a network request.
+    try{
+      for(const key of await caches.keys()){
+        const cache=await caches.open(key);
+        const files=await cache.keys();
+        if(files.some(file=>/\/Xenova\/multilingual-e5-small\/resolve\/[^/]+\/onnx\/model_(quantized|q8)\.onnx$/i.test(new URL(file.url).pathname)))return true;
+      }
+    }catch{}
+    return false;
+  }
   function suggest(){
     const id=++seq;
     clearTimeout(timer);
@@ -95,25 +114,43 @@ window.materialReview = (() => {
     }
     show();
     const status=el(hints,'div','');
-    function fallback(){
-      worker?.terminate();worker=null;
-      status.textContent='AI unavailable. Standard matches are still available.';
+    function retry(){
+      status.textContent='AI unavailable. Standard search is active. ';
+      button(status,'Retry AI search',search);
     }
     function search(){
+      if(id!==seq||!usuarioActual||!canAccess('etiquetas'))return;
+      failed=false;
       status.textContent='Comparing materials on this device…';
+      const fallback=()=>{
+        if(id!==seq)return;
+        worker?.terminate();worker=null;failed=true;retry();
+      };
       try{
         worker??=new Worker('material-worker.js?v=1',{type:'module'});
         worker.onerror=fallback;
         worker.onmessage=({data})=>{
-          if(data.id!==seq) return;
-          if(data.error) return fallback();
-          show(data.scores);status.textContent='Local AI search complete. Verify specifications.';
+          if(data.id!==seq||id!==seq)return;
+          if(data.error)return fallback();
+          show(data.scores);
+          status.textContent='AI ready · Verify specifications.';
         };
         worker.postMessage({id,query,names:catalog.map(p=>p.nombre)});
       }catch{fallback();}
     }
-    if(worker) timer=setTimeout(search,350);
-    else button(status,'Enable local AI search (~118 MB download)',search);
+    if(failed)return retry();
+    if(enabled){timer=setTimeout(search,350);return;}
+    cacheCheck??=alreadyDownloaded();
+    cacheCheck.then(cached=>{
+      if(id!==seq)return;
+      if(cached||enabled){
+        remember();timer=setTimeout(search,350);
+      }else{
+        button(status,'Enable local AI search (~118 MB download)',()=>{
+          remember();search();
+        });
+      }
+    });
   }
   input.addEventListener('input',suggest);
   const rpc=(action,item=null,data={})=>_supabase.rpc('material_review',{
@@ -181,7 +218,10 @@ window.materialReview = (() => {
     badge.hidden=!canAccess('management');
     if(badge.hidden){
       panel.close();rows=[];$('mr-list').replaceChildren();$('mr-status').textContent='';
-      if(!usuarioActual){catalog=[];worker?.terminate();worker=null;input.value='';hints.replaceChildren();}
+      if(!usuarioActual||!canAccess('etiquetas')){
+        ++seq;clearTimeout(timer);failed=false;
+        catalog=[];worker?.terminate();worker=null;input.value='';hints.replaceChildren();
+      }
     }else{badge.textContent='Material Review';refresh();}
   }
   badge.onclick=()=>{panel.showModal();$('mr-status').textContent='';render();refresh(true);};
