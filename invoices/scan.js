@@ -6,8 +6,8 @@
  '<style>#invoice-tools [hidden]{display:none!important}#invoice-tools summary{cursor:pointer;color:#155646;font-weight:600}#iv-result{max-width:880px}#iv-result>div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #dae5e5;padding:10px 0;overflow-wrap:anywhere}#iv-result span{flex:1}#iv-result b{text-align:right}#iv-result>div:last-child{font-size:18px;color:#155646}#iv-review details{margin-top:12px}#iv-review img{margin-top:10px}</style>'+
  '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Document</button><button id="iv-clear" hidden>Clear</button><button id="iv-connect" disabled>Connect Drive</button></div>'+
  '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="application/pdf,.pdf,image/*" id="iv-file">'+
- '<small>PDF or image · One invoice per file · Up to 20 MB. '+(preview?'Preview only. Files stay on this device. Stock stays unchanged.':'Review before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
- '<div hidden id="iv-review"><div id="iv-result"></div><div id="iv-sum"></div><details id="iv-edit"><summary>Edit details</summary><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
+ '<small>PDF or image · One invoice per file · Up to 20 MB. '+(preview?'Preview only. Drive setup pending. You can save confirmed matches without changing stock.':'Review before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
+ '<div hidden id="iv-review"><div id="iv-result"></div><div id="iv-sum"></div><div id="iv-notice" role="status"></div><div class="bar"><button hidden id="iv-learn">Save confirmed matches</button><button hidden id="iv-enhance">Improve suggestions · 118 MB once</button><small id="iv-progress"></small></div><details id="iv-edit"><summary>Edit details</summary><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
  '<button id="iv-add">+ Add missing item</button><div id="iv-warning"></div></details><details id="iv-original"><summary>View photo</summary><img alt="Invoice preview"></details><a hidden id="iv-pdf" target="_blank" rel="noopener noreferrer">View PDF ↗</a><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
  form.parentElement.before(panel);
  const el=k=>panel.querySelector('#iv-'+k), say=s=>el('status').textContent=s;
@@ -18,9 +18,14 @@
  const allowed=()=>usuarioActual?.accounting && canAccess('compras');
  const interpret=text=>invoiceDraft.extract(text,products,suppliers);
  const resetPen=window.invoiceHandwriting?.(panel.querySelector('img'),interpret,say);
- let stopPDF;
+ let stopPDF,reader,busyReader=false,idle,semantic,context={},source={},pending=false,revision=0;
+ const matcher=window.invoiceMatch,preference='es.materialSearch.multilingual-e5-small.q8';
+ function release(){clearTimeout(idle);reader?.terminate();reader=null}
+ function stopSuggestions(){semantic?.terminate();semantic=null;el('progress').textContent='';el('enhance').hidden=true}
+ 
  let store='',expectedSubtotal,uncertain=false;
  function clear(){
+   stopSuggestions();context={};source={};pending=false;revision++;el('learn').hidden=true;el('notice').textContent='';
    stopPDF?.();stopPDF=null;
    el('pdf').removeAttribute('href');el('pdf').hidden=true;el('original').hidden=false;
    resetPen?.();
@@ -30,11 +35,11 @@
    el('review').hidden=true;el('file').value=el('camera').value='';say('');
  }
  function refresh(){
-   if(!allowed()||user!==usuarioActual){clear();invoiceDrive.clear();user=usuarioActual;if(!preview)el('connect').textContent='Connect Drive'}
+   if(!allowed()||user!==usuarioActual){clear();release();invoiceDrive.clear();user=usuarioActual;if(!preview)el('connect').textContent='Connect Drive'}
    panel.hidden=!allowed();
    if(!panel.hidden&&!preview)invoiceDrive.init().then(()=>el('connect').disabled=false).catch(e=>say(e.message));
  }
- window.purchaseScan={refresh,reset(){clear();user=null;invoiceDrive.clear();panel.hidden=true}};
+ window.purchaseScan={refresh,reset(){clear();release();user=null;invoiceDrive.clear();panel.hidden=true}};
  function ocrLib(){
    if(!workerLib)workerLib=new Promise((ok,fail)=>{
      const script=document.createElement('script');script.src='https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
@@ -76,16 +81,19 @@
      }
      ctx.putImageData(raster,0,0);
    }
-   const w=await Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',
+   clearTimeout(idle);
+   const w=(!busyReader&&reader)||await Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',
      corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int'});
+   if(ticket!==seq){w.terminate();return ''}
+   reader=w;busyReader=true;
    try{
-     await w.setParameters({tessedit_pageseg_mode:'6'});
+     await w.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'0'});
      const raw=(await w.recognize(canvas)).data.text;
      const rate=text=>{
        const r=window.readSupplierTable?.(text,[],[])||readPurchaseInvoice(text,[],[]);
        return r?(r.total&&r.items.length&&r.tax!=null&&r.items.reduce((v,x)=>v+Math.round(x.qty*x.unit*100),0)+r.tax===r.total?1000:0)+r.items.length*10+Number(!!r.number):0;
      };
-     if(ticket!==seq||rate(raw)>=1000||(!hasGrid&&!/SHIPPED|UNIT PRICE|EXTENDED/i.test(raw)))return raw;
+     if(ticket!==seq||window.readSupplierTable?.(raw,[],[])?.blocked||rate(raw)>=1000||(!hasGrid&&!/SHIPPED|UNIT PRICE|EXTENDED/i.test(raw)))return raw;
      say('Checking the invoice table with a second contrast setting…');
      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
      for(let i=0;i<pixels.data.length;i+=4){
@@ -112,7 +120,11 @@
      }
      return best;
    }
-   finally{await w.terminate()}
+   catch(e){if(reader===w)release();else w.terminate();throw e}
+   finally{
+     if(reader===w){busyReader=false;idle=setTimeout(release,90000)}
+     else w.terminate();
+   }
  }
  function field(parent,key,name,type,value,options){
    const label=document.createElement('label'),input=document.createElement(options?'select':'input');
@@ -121,23 +133,112 @@
    else {input.type=type;if(type==='number'){input.min=key==='qty'?1:0;input.step=key==='qty'?1:key==='unit'?0.0001:0.01}}
    input.required=true;input.name=key;input.value=value??'';label.append(input);parent.append(label);
  }
+ function suggestions(row,scores){
+   const item=row.original,select=row.querySelector('select'),box=row.box;
+   box.replaceChildren();
+   if(!matcher||!item.description||row.manual||source.blocked&&!source.fees)return;
+   const result=matcher.rank(item,products,context.matches,scores);
+   if(!scores){
+     select.value=result.auto||'';
+     row.reason=result.auto?result.reason:'';
+   }
+   if(select.value){box.textContent=row.reason;return}
+   box.append(result.choices.length?'Review size, color and unit':'No close match · Select a material');
+   for(const {p,safe} of result.choices){
+     const btn=document.createElement('button');btn.type='button';
+     btn.textContent=(safe?'':'Check specs · ')+p.sku+' · '+p.nombre;
+     btn.onclick=()=>{select.value=p.id;select.dispatchEvent(new Event('input',{bubbles:true}))};
+     box.append(btn);
+   }
+ }
+ function rows(){return [...el('lines').children]}
+ function mappings(){
+   return rows().filter(r=>r.manual&&r.original.description&&r.querySelector('select').value).map(r=>({
+     product:r.querySelector('select').value,title:r.original.description,sku:r.original.supplierSku||''
+   }));
+ }
+ async function recall(save=false){
+   const {vendor,number}=read(el('header')),version=++revision;
+   stopSuggestions();context={};pending=!!vendor;
+   if(save){panel.inert=true;say('Saving confirmed matches…')}
+   try{
+     if(vendor){
+       const session=await inventorySession();
+       if(version!==revision||!allowed())return;
+       const {error,data}=await _supabase.rpc('inventory_invoice_memory',{p_vendor:vendor,p_rows:save?mappings():[],
+         p_number:number,p_order:source.order||''}).setHeader('x-inventory-session',session);
+       if(version!==revision||!allowed())return;
+       if(error||!data?.matches)throw Error('Memory unavailable');
+       context=data;context.number=number;
+       if(save){
+         rows().forEach(r=>{if(r.manual&&r.original.description&&r.querySelector('select').value){r.reason='Confirmed match';r.manual=false}});
+         say('Matches saved for this supplier. Stock unchanged.');
+       }
+     }
+   }catch{
+     if(version===revision)say(save?'Could not save matches. Please retry.':'Using catalog only. Shared matches unavailable.');
+   }finally{
+     if(save)panel.inert=false;
+     if(version===revision){
+       pending=false;rows().forEach(r=>suggestions(r));update();offerModel();
+     }
+   }
+ }
+ function offerModel(){
+   const queue=rows().filter(r=>r.original.description&&!r.manual&&!r.querySelector('select').value);
+   if(!queue.length||!products.length||!window.Worker)return;
+   const start=()=>{
+     el('enhance').hidden=true;
+     let i=0;
+     const fail=()=>{stopSuggestions();el('progress').textContent='Local model unavailable. Catalog search is still active.'};
+     try{
+       const w=semantic=new Worker('material-worker.js?v=1',{type:'module'});
+       const names=products.map(p=>p.nombre);
+       function next(){
+         while(i<queue.length&&(queue[i].manual||!queue[i].isConnected))i++;
+         if(i===queue.length){stopSuggestions();el('progress').textContent='Local suggestions ready';return}
+         el('progress').textContent='Comparing materials locally · '+(i+1)+' / '+queue.length;
+         w.postMessage({id:i,names,query:matcher.norm(queue[i].original.description)});
+       }
+       w.onerror=()=>{if(w===semantic)fail()};
+       w.onmessage=({data})=>{
+         if(w!==semantic||data.id!==i)return;
+         if(data.error)return fail();
+         suggestions(queue[i++],data.scores);next();
+       };
+       next();
+     }catch{fail()}
+   };
+   try{if(localStorage.getItem(preference)==='on')return start()}catch{}
+   el('enhance').hidden=false;
+   el('enhance').onclick=()=>{try{localStorage.setItem(preference,'on')}catch{}start()};
+ }
+ el('learn').onclick=()=>{if(!pending&&allowed()&&mappings().length&&read(el('header')).vendor)recall(true)};
  function line(item={}){
    const row=document.createElement('article'),fields=document.createElement('div'),remove=document.createElement('button');
    row.invoiceName=item.description||item.label;row.textContent=item.label||'Additional item';fields.className='fields';
    field(fields,'id','Material','',item.id,products.map(p=>[p.id,[p.sku,p.nombre].filter(Boolean).join(' · ')]));
+   row.original=item;row.box=document.createElement('div');row.box.className='bar';row.append(row.box);
+   const select=fields.querySelector('select');
+   select.oninput=()=>{row.manual=true;row.reason=select.value?'Selected by you':'';row.box.textContent=row.reason};
+
    field(fields,'qty','Quantity','number',item.qty);field(fields,'unit','Unit cost ($)','number',item.unit);
    remove.textContent='Remove';remove.onclick=()=>{row.remove();update()};fields.append(remove);row.append(fields);el('lines').append(row);
+   if(matcher&&item.description)suggestions(row);
  }
  const usd=v=>(v/100).toFixed(2);
  function read(parent){return Object.fromEntries([...parent.querySelectorAll('[name]')].map(x=>[x.name,x.type==='number'?x.valueAsNumber:x.value.trim()]))}
  function update(){
    if(el('review').hidden)return;
    const doc=read(el('header'));doc.digest=digest;doc.items=[...el('lines').children].map(read);
+   doc.order=source.order;doc.matches=mappings();
+   const duplicate=context.duplicate&&context.number===doc.number;
+   el('learn').hidden=!matcher||!doc.vendor||!doc.matches.length||pending;
    doc.tax=Math.round(doc.tax*100);doc.total=Math.round(doc.total*100);
    const sub=doc.items.reduce((s,x)=>s+Math.round(x.qty*Math.round(x.unit*10000)/100),0);
    const balanced=doc.items.length>0&&doc.items.length<=200&&doc.total===doc.tax+sub&&sub>0&&
      (expectedSubtotal==null||expectedSubtotal===sub)&&doc.items.every(i=>i.qty>0&&i.unit>=0);
-   const ok=balanced&&[...el('review').querySelectorAll('input,select')].every(x=>x.checkValidity()&&x.value.trim());
+   const ok=!pending&&!duplicate&&!source.blocked&&balanced&&[...el('review').querySelectorAll('input,select')].every(x=>x.checkValidity()&&x.value.trim());
    const result=el('result');result.replaceChildren();
    const money=n=>Number.isFinite(n)?'$'+usd(n):'—';
    function pair(name,value){
@@ -146,14 +247,22 @@
    }
    pair('Store',doc.vendor||store);pair('Invoice #',doc.number);
    if(!doc.items.length)pair('Materials','—');
+   const notices=[];
+   if(source.blocked)notices.push(source.blocked);
+   if(duplicate)notices.push('Already recorded under this invoice or order number. Check purchase history.');
    doc.items.forEach((item,i)=>{
      const name=products.find(p=>String(p.id)===item.id)?.nombre||el('lines').children[i].invoiceName||'Material';
-     pair(name,(item.qty||'—')+' × '+money(item.unit*100)+' = '+money(Math.round(item.qty*Math.round(item.unit*10000)/100)));
+     const row=el('lines').children[i],last=Number(context.prices?.[item.id]);
+     if(last>0&&Math.abs(item.unit/last-1)>.2)notices.push(name+' · Check price. Last purchase $'+last.toFixed(4));
+     pair(name+(item.id?(row.reason?' · '+row.reason:''):' · Choose material'),(item.qty||'—')+' × '+(Number.isFinite(item.unit)?'$'+item.unit.toFixed(4).replace(/(\.\d\d\d?)0$/,'$1').replace(/(\.\d\d)0$/,'$1'):'—')+' = '+money(Math.round(item.qty*Math.round(item.unit*10000)/100)));
    });
-   pair('Subtotal',money(doc.items.length?sub:NaN));pair('Sales tax',money(doc.tax));pair('Total',money(doc.total));
+   if(source.fees)pair('Fuel surcharge · no stock',money(source.fees));
+   el('notice').textContent=notices.join(' • ');
+   pair('Subtotal',money(doc.items.length?sub+(source.fees||0):NaN));pair('Sales tax',money(doc.tax));pair('Total',money(doc.total));
    const missing=[!doc.vendor&&!store&&'store',!doc.number&&'invoice number',(!doc.items.length||doc.items.some(i=>!(i.qty>0&&i.unit>=0)))&&'materials and prices',!Number.isFinite(doc.tax)&&'tax',!Number.isFinite(doc.total)&&'total'].filter(Boolean);
    el('sum').textContent=missing.length?'Check '+missing.join(', ')+'.':!balanced?'Amounts do not match. Check the invoice.':uncertain?'Totals match. Check the suggested values.':'Subtotal + tax matches the total.';
-   if(!preview&&!ok)el('edit').open=true;
+   if(source.blocked)el('sum').textContent='Review only';
+   if((!preview&&!ok)||doc.items.some(i=>!i.id))el('edit').open=true;
    el('post').disabled=preview||inFlight||!ok||!invoiceDrive.connected()||!allowed();
    return ok?doc:null;
  }
@@ -170,7 +279,7 @@
    const active=()=>ticket===seq&&allowed();
    function score(text){
      const x=window.readSupplierTable?.(text,[],[])||readPurchaseInvoice(text,[],[]);
-     return x.items.length*8+Number(!!x.number)+Number(x.tax!=null)+Number(x.total!=null);
+     return x.blocked?1000:x.items.length*8+Number(!!x.number)+Number(x.tax!=null)+Number(x.total!=null);
    }
    const readPDF=()=>readInvoicePDF(file,{active,progress:say,register:fn=>stopPDF=fn,
      choose:(text,scan)=>scan===undefined?score(text)>=8:score(scan)>score(text)||!text.trim()?scan:text,
@@ -227,10 +336,21 @@
      field(h,'payment','Payment','',x.payment,[['Pagada','Paid'],['Pendiente','Pending'],['Crédito','Credit']]);
      for(const key of ['tax','total'])field(h,key,key==='tax'?'Tax ($)':'Invoice total ($)','number',x[key]==null?'':usd(x[key]));
      if(x.items.length>200)throw Error('Too many items. Use manual entry.');
+     source=x;
+     if(matcher&&!table&&!uncertain){
+       for(const item of x.items)if(!item.id&&item.label)item.description=item.label;
+     }
      x.items.forEach(line);
+     if(matcher){
+       h.querySelector('[name=vendor]').onchange=()=>{
+         rows().forEach(r=>{if(r.original.description){r.manual=false;r.querySelector('select').value='';r.box.replaceChildren()}});
+         recall();update();
+       };
+     }
      if(pdf){el('pdf').href=url;el('pdf').hidden=false}
-     el('warning').textContent=x.warnings.join(' • ');el('review').hidden=false;
-     say(x.items.length?'':'Could not read the materials. Try a clearer file or edit details.');
+     el('warning').textContent=x.warnings.filter(w=>!matcher||!w.startsWith('Choose a catalog')).join(' • ');el('review').hidden=false;
+     say(x.items.length||x.blocked?'':'Could not read the materials. Try a clearer file or edit details.');
+     if(matcher&&x.items.length)recall();
      update();
    }catch(e){if(ticket===seq)say('Scan failed. '+e.message)}
  }

@@ -1,0 +1,18 @@
+const assert=require('node:assert/strict');
+const {rank,norm,family}=require('../invoices/match.js'),parse=require('../invoices/table.js');
+const catalog=[{id:'a',sku:'A',nombre:'6 1/2 FT T-POST'},{id:'b',sku:'B',nombre:'4 FT T-POST'}];
+assert.equal(norm("6'6\" T-POST"),norm('6.5 feet TPOST'));
+assert.equal(family('Mcoys Building Supply'),family("McCoy's"));
+const item={supplierSku:'000001',description:'T POST HD 6.5 FT'};
+assert.equal(rank({...item,description:'6.5 FT T POST'},catalog).auto,'a');
+assert(!rank(item,catalog,[],[.98,.99]).auto);
+const memo=[{sku:item.supplierSku,title:item.description,product:'a',catalog:catalog[0].nombre}];
+assert.equal(rank(item,catalog,memo).auto,'a');
+assert(!rank({...item,description:'4 FT HEAVY TPOST'},catalog,memo).auto);
+assert(!rank(item,[{...catalog[0],nombre:'8 FT T POST'}],memo).auto);
+const text="McCoy's\nINVOICE 12345678\nINVOICE-CHARGE\nOur Order:0101-00000001-00\nQuantity Shipped Unit Price Extended\n5 X 5 EA 123456 000001 TEST BRACKET 5/EA 1.334 5.0 6.67 T\nNet Sales Taxable Tax Total\n6.67 6.67 8.25 .55 7.22";
+const x=parse(text,[],[{nombre_empresa:'Mccoys'},{nombre_empresa:'Mcoys Building Supply'}]);
+assert.deepEqual([x.vendor,x.items[0].unit,x.items[0].supplierSku,x.tax,x.total,x.order],['Mccoys',1.334,'000001',55,722,'0101-00000001']);
+assert(parse(text.replace('CHARGE','CHG RTN'),[],[]).blocked);
+assert(parse(text.replace('Net Sales','1 1 EA FUELSURCHG FUEL SURCHARGE 1/EA 20.00 20.00 T\nNet Sales'),[],[]).blocked);
+console.log('Memory, units, returns, fees, rounding and aliases passed');
