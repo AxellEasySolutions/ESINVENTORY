@@ -1,6 +1,6 @@
 (() => {
  const body=document.getElementById('purchases-table-body');
- const allowed=()=>usuarioActual?.rol==='SUPERADMIN'&&usuarioActual.accounting===true&&canAccess('compras');
+ const allowed=()=>['ADMIN','SUPERADMIN'].includes(usuarioActual?.rol)&&usuarioActual.accounting===true&&canAccess('compras');
  const heading=document.createElement('th');
  heading.textContent='Edit';heading.className='purchase-action no-print';heading.hidden=true;
  body.closest('table').tHead.rows[0].append(heading);
