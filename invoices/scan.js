@@ -7,12 +7,12 @@
  '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Document</button><button id="iv-clear" hidden>Clear</button><button id="iv-connect" disabled>Connect Drive</button></div>'+
  '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="application/pdf,.pdf,image/*" id="iv-file">'+
  '<small>PDF or image · One invoice per file · Up to 20 MB. '+(preview?'Preview only. Drive setup pending. You can save confirmed matches without changing stock.':'Review before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
- '<div hidden id="iv-review"><div id="iv-result"></div><div id="iv-sum"></div><div id="iv-notice" role="status"></div><div class="bar"><button hidden id="iv-learn">Save confirmed matches</button><button hidden id="iv-enhance">Improve suggestions · 118 MB once</button><small id="iv-progress"></small></div><details id="iv-edit"><summary>Edit details</summary><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
- '<button id="iv-add">+ Add missing item</button><div id="iv-warning"></div></details><details id="iv-original"><summary>View photo</summary><img alt="Invoice preview"></details><a hidden id="iv-pdf" target="_blank" rel="noopener noreferrer">View PDF ↗</a><button class="primary" id="iv-post" disabled>Confirm purchase & update stock</button></div></section>';
+ '<div hidden id="iv-review"><div id="iv-result"></div><div id="iv-sum"></div><div id="iv-notice" role="status"></div><div class="bar" style="margin:14px 0"><button class="primary" type="button" id="iv-post" disabled aria-describedby="iv-reason">Save Purchase</button><small id="iv-reason" role="status"></small></div><div class="bar"><button hidden id="iv-learn">Save confirmed matches</button><button hidden id="iv-enhance">Improve suggestions · 118 MB once</button><small id="iv-progress"></small></div><details id="iv-edit"><summary>Edit details</summary><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
+ '<button id="iv-add">+ Add missing item</button><div id="iv-warning"></div></details><details id="iv-original"><summary>View photo</summary><img alt="Invoice preview"></details><a hidden id="iv-pdf" target="_blank" rel="noopener noreferrer">View PDF ↗</a></div></section>';
  form.parentElement.before(panel);
  const el=k=>panel.querySelector('#iv-'+k), say=s=>el('status').textContent=s;
  if(preview){
-   el('connect').hidden=el('post').hidden=true;
+   el('connect').hidden=true;
  }
  let user,photo,url,digest,products=[],suppliers=[],seq=0,workerLib,inFlight=false;
  const allowed=()=>usuarioActual?.accounting && canAccess('compras');
@@ -263,7 +263,16 @@
    el('sum').textContent=missing.length?'Check '+missing.join(', ')+'.':!balanced?'Amounts do not match. Check the invoice.':uncertain?'Totals match. Check the suggested values.':'Subtotal + tax matches the total.';
    if(source.blocked)el('sum').textContent='Review only';
    if((!preview&&!ok)||doc.items.some(i=>!i.id))el('edit').open=true;
-   el('post').disabled=preview||inFlight||!ok||!invoiceDrive.connected()||!allowed();
+   const connected=!preview&&invoiceDrive.connected();
+   el('post').disabled=inFlight||!ok||!connected||!allowed();
+   el('reason').textContent=inFlight?'Saving purchase…':
+     duplicate?'Already recorded. No stock will be added.':
+     source.blocked?'Review only. This document cannot add stock.':
+     preview?'Google Drive setup pending. The original must be archived before stock can be updated.':
+     !connected?'Select Connect Drive to enable automatic archiving.':
+     pending?'Checking purchase history…':
+     !ok?'Review the required fields, materials and totals before saving.':
+     'This will archive the original in Drive, record the purchase and update stock.';
    return ok?doc:null;
  }
  async function scan(file){
@@ -362,7 +371,7 @@
  el('post').onclick=async()=>{
    if(preview)return;
    const doc=update();if(!doc||inFlight||!invoiceDrive.connected()||!allowed())return;
-   const ticket=seq;inFlight=true;panel.inert=true;say('Checking invoice…');
+   const ticket=seq;inFlight=true;panel.inert=true;update();say('Checking invoice…');
    const post=async check=>{
      if(ticket!==seq||!allowed())throw Error('Access changed.');
      const r=await _supabase.rpc('inventory_invoice',{p_doc:doc,p_check:check});

@@ -21,18 +21,26 @@ global.window=global;global.Option=class{};
 global.document={getElementById:()=>({parentElement:{before(){}}}),createElement:k=>new Element(k)};
 global.invoiceMatch=require('../invoices/match');global.readPurchaseInvoice=require('../invoices/read');
 global.readSupplierTable=require('../invoices/table');global.usuarioActual={accounting:true};
-global.canAccess=()=>true;global.invoiceDrive={clear(){}};
+global.canAccess=()=>true;const active=process.argv.includes('--connected'),events=[];
+if(active)global.invoiceDriveConfig={clientId:'test',pickerKey:'test',projectNumber:'test'};
+global.invoiceDrive={clear(){},init:async()=>{},connected:()=>active,save:async()=>{events.push('archive');return 'example_file'}};
+global.cargarDatos=()=>{};
 global.directoryOptions=async()=>[{nombre_empresa:'Mccoys'}];
+let duplicate=true;
 const cat=[{id:'z',sku:'123',nombre:'Heavy Duty T Post'}],matches=[];
 global.inventorySession=async()=> 'test';
 global._supabase={from:()=>({select:()=>({order:async()=>({data:cat})})}),
- rpc:(name,args)=>({setHeader:async(key,value)=>{
+ rpc:(name,args)=>name==='inventory_invoice'?(async()=>{
+   events.push(args.p_check?'check':'post');
+   if(!args.p_check)assert.equal(args.p_doc.file,'example_file');
+   return {data:{valid:true,recorded:1}};
+ })():({setHeader:async(key,value)=>{
    assert.equal(key,'x-inventory-session');assert.equal(value,'test');
    assert.equal(name,'inventory_invoice_memory');
    matches.push(...args.p_rows.map(m=>({...m,catalog:cat[0].nombre})));
-   return {data:{matches,prices:{z:0.75},duplicate:true}};
+   return {data:{matches,prices:{z:0.75},duplicate}};
  }})};
-global.readInvoicePDF=async()=>"McCoy's\nINVOICE 12345678\nINVOICE-CHARGE\nQuantity Shipped Unit Price Extended\n5 X 5 EA 123456 000001 T POST HD 5/EA 1.334 5.0 6.67 T\nNet Sales Taxable Tax Total\n6.67 6.67 8.25 .55 7.22";
+global.readInvoicePDF=async()=>"McCoy's\nDate: 12/19/2026\nINVOICE 12345678\nINVOICE-CHARGE\nQuantity Shipped Unit Price Extended\n5 X 5 EA 123456 000001 T POST HD 5/EA 1.334 5.0 6.67 T\nNet Sales Taxable Tax Total\n6.67 6.67 8.25 .55 7.22";
 require('../invoices/scan');
 const el=k=>elements.get('#iv-'+k);
 const run=async()=>{
@@ -51,6 +59,17 @@ const run=async()=>{
  assert.equal((await run()).value,'z');
  assert.match(el('notice').textContent,/Already recorded/);
  assert.match(el('notice').textContent,/Check price/);
- assert(el('post').disabled);purchaseScan.reset();
+ assert(el('post').disabled);assert.match(el('reason').textContent,/Already recorded/);
+ duplicate=false;await run();
+ if(active){
+   assert(!el('post').disabled,el('reason').textContent);
+   await el('post').onclick();
+   assert.deepEqual(events,['check','archive','post']);
+   console.log('Connected Drive archive-before-stock sequence passed');return;
+ }
+ assert(!el('post').hidden&&el('post').disabled);
+ assert.match(el('reason').textContent,/Drive setup pending/);
+ await el('post').onclick();
+ assert(!el('review').hidden);purchaseScan.reset();
  console.log('Shared matches, duplicate and price warnings, and preview gate passed');
 })()

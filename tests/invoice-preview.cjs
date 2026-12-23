@@ -25,4 +25,5 @@ elements.get('#iv-post').onclick().then(()=>{
  purchaseScan.reset();assert(panel.hidden);console.log('Preview gate checks passed');
 });
 assert(!/iv-mode|iv-quality|iv-pen|iv-hand|Recognized text/.test(panel.innerHTML));
-assert(elements.get('#iv-connect').hidden&&elements.get('#iv-post').hidden);
+assert(elements.get('#iv-connect').hidden&&!elements.get('#iv-post').hidden);
+assert(panel.innerHTML.includes('>Save Purchase</button>'));
