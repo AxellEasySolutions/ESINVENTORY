@@ -41,6 +41,9 @@ global._supabase={from:()=>({select:()=>({order:async()=>({data:cat})})}),
    return {data:{matches,prices:{z:0.75},duplicate}};
  }})};
 global.readInvoicePDF=async()=>"McCoy's\nDate: 12/19/2026\nINVOICE 12345678\nINVOICE-CHARGE\nQuantity Shipped Unit Price Extended\n5 X 5 EA 123456 000001 T POST HD 5/EA 1.334 5.0 6.67 T\nNet Sales Taxable Tax Total\n6.67 6.67 8.25 .55 7.22";
+global.readRhcInvoice=require('../invoices/rhc');
+let penRuns=0;
+global.invoiceHandwriting=()=>Object.assign(()=>{},{start:async()=>{penRuns++;return []}});
 require('../invoices/scan');
 const el=k=>elements.get('#iv-'+k);
 const run=async()=>{
@@ -51,6 +54,15 @@ const run=async()=>{
  return el('lines').children[0].querySelector('select');
 };
 (async()=>{
+ const previous=global.readInvoicePDF;
+ global.readInvoicePDF=async(file,{choose})=>{
+   const raw='3/1/2026\n123456\nQUAN... ITEM DESCRIPTION RATE AMOUNT\n2 T22 TILE 5.00 10.00T\n$10.00\nANTES DE INSTALACION\n$0.83\n$10.83\nSpecial orders are NOT REFUNDABLE';
+   assert(choose(raw),'Native RHC text must skip OCR');
+   return raw;
+ };
+ await run();
+ assert.equal(penRuns,0);assert(el('retry').hidden);
+ global.readInvoicePDF=previous;
  const input=await run();
  assert.equal(input.value,'');input.value='z';input.oninput();el('review').oninput();
  assert(!el('learn').hidden);assert(el('post').disabled);

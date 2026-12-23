@@ -8,7 +8,7 @@
  '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="application/pdf,.pdf,image/*" id="iv-file">'+
  '<small>PDF or image · One invoice per file · Up to 20 MB. '+(preview?'Preview only. Drive setup pending. You can save confirmed matches without changing stock.':'Review before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
  '<div hidden id="iv-review"><div id="iv-result"></div><div id="iv-sum"></div><div id="iv-notice" role="status"></div><div class="bar" style="margin:14px 0"><button class="primary" type="button" id="iv-post" disabled aria-describedby="iv-reason">Save Purchase</button><small id="iv-reason" role="status"></small></div><div class="bar"><button hidden id="iv-learn">Save confirmed matches</button><button hidden id="iv-enhance">Improve suggestions · 118 MB once</button><small id="iv-progress"></small></div><details id="iv-edit"><summary>Edit details</summary><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
- '<button id="iv-add">+ Add missing item</button><div id="iv-warning"></div></details><details id="iv-original"><summary>View photo</summary><img alt="Invoice preview"></details><a hidden id="iv-pdf" target="_blank" rel="noopener noreferrer">View PDF ↗</a></div></section>';
+ '<button type="button" hidden id="iv-retry">Try handwriting recognition (slower)</button><button id="iv-add">+ Add missing item</button><div id="iv-warning"></div></details><details id="iv-original"><summary>View photo</summary><img alt="Invoice preview"></details><a hidden id="iv-pdf" target="_blank" rel="noopener noreferrer">View PDF ↗</a></div></section>';
  form.parentElement.before(panel);
  const el=k=>panel.querySelector('#iv-'+k), say=s=>el('status').textContent=s;
  if(preview){
@@ -28,7 +28,7 @@
    stopSuggestions();context={};source={};pending=false;revision++;el('learn').hidden=true;el('notice').textContent='';
    stopPDF?.();stopPDF=null;
    el('pdf').removeAttribute('href');el('pdf').hidden=true;el('original').hidden=false;
-   resetPen?.();
+   resetPen?.();el('retry').hidden=true;el('retry').onclick=null;
    seq++;photo=null;digest=null;products=[];suppliers=[];URL.revokeObjectURL(url);url=null;
    panel.querySelector('img').removeAttribute('src');store='';expectedSubtotal=undefined;uncertain=false;el('clear').hidden=true;el('edit').open=el('original').open=false;el('result').replaceChildren();
    for(const id of ['lines','header','warning','sum'])el(id).replaceChildren();
@@ -90,10 +90,10 @@
      await w.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'0'});
      const raw=(await w.recognize(canvas)).data.text;
      const rate=text=>{
-       const r=window.readSupplierTable?.(text,[],[])||readPurchaseInvoice(text,[],[]);
+       const r=window.readRhcInvoice?.(text)||window.readSupplierTable?.(text,[],[])||readPurchaseInvoice(text,[],[]);
        return r?(r.total&&r.items.length&&r.tax!=null&&r.items.reduce((v,x)=>v+Math.round(x.qty*x.unit*100),0)+r.tax===r.total?1000:0)+r.items.length*10+Number(!!r.number):0;
      };
-     if(ticket!==seq||window.readSupplierTable?.(raw,[],[])?.blocked||rate(raw)>=1000||(!hasGrid&&!/SHIPPED|UNIT PRICE|EXTENDED/i.test(raw)))return raw;
+     if(ticket!==seq||window.readRhcInvoice?.(raw)?.items.length||window.readSupplierTable?.(raw,[],[])?.blocked||rate(raw)>=1000||(!hasGrid&&!/SHIPPED|UNIT PRICE|EXTENDED/i.test(raw)))return raw;
      say('Checking the invoice table with a second contrast setting…');
      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
      for(let i=0;i<pixels.data.length;i+=4){
@@ -256,7 +256,7 @@
      if(last>0&&Math.abs(item.unit/last-1)>.2)notices.push(name+' · Check price. Last purchase $'+last.toFixed(4));
      pair(name+(item.id?(row.reason?' · '+row.reason:''):' · Choose material'),(item.qty||'—')+' × '+(Number.isFinite(item.unit)?'$'+item.unit.toFixed(4).replace(/(\.\d\d\d?)0$/,'$1').replace(/(\.\d\d)0$/,'$1'):'—')+' = '+money(Math.round(item.qty*Math.round(item.unit*10000)/100)));
    });
-   if(source.fees)pair('Fuel surcharge · no stock',money(source.fees));
+   if(source.fees)pair(source.feeLabel||'Fuel surcharge · no stock',money(source.fees));
    el('notice').textContent=notices.join(' • ');
    pair('Subtotal',money(doc.items.length?sub+(source.fees||0):NaN));pair('Sales tax',money(doc.tax));pair('Total',money(doc.total));
    const missing=[!doc.vendor&&!store&&'store',!doc.number&&'invoice number',(!doc.items.length||doc.items.some(i=>!(i.qty>0&&i.unit>=0)))&&'materials and prices',!Number.isFinite(doc.tax)&&'tax',!Number.isFinite(doc.total)&&'total'].filter(Boolean);
@@ -275,7 +275,7 @@
      'This will archive the original in Drive, record the purchase and update stock.';
    return ok?doc:null;
  }
- async function scan(file){
+ async function scan(file,handwriting=false){
    if(!file||inFlight||!allowed())return;
    clear();const ticket=seq;
    const pdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name||'');
@@ -287,6 +287,8 @@
    let penImage=!pdf;
    const active=()=>ticket===seq&&allowed();
    function score(text){
+     const rhc=window.readRhcInvoice?.(text);
+     if(rhc?.items.length||rhc?.blocked)return 2000;
      const x=window.readSupplierTable?.(text,[],[])||readPurchaseInvoice(text,[],[]);
      return x.blocked?1000:x.items.length*8+Number(!!x.number)+Number(x.tax!=null)+Number(x.total!=null);
    }
@@ -294,7 +296,7 @@
      choose:(text,scan)=>scan===undefined?score(text)>=8:score(scan)>score(text)||!text.trim()?scan:text,
      ocr:async(canvas,single)=>{
        const text=await recognize(file,ticket,canvas);
-       if(active()&&single&&score(text)<8){
+       if(handwriting&&active()&&single&&score(text)<8){
          const img=panel.querySelector('img');img.src=canvas.toDataURL('image/png');await img.decode();penImage=true;
        }
        return text;
@@ -315,11 +317,16 @@
      if(stock.error)throw stock.error;
      digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
      products=stock.data;suppliers=vendors;
-     const basic=readPurchaseInvoice(raw,products,vendors);
-     const table=window.readSupplierTable?.(raw,products,vendors);
+     const rhc=window.readRhcInvoice?.(raw,vendors);
+     const basic=rhc||readPurchaseInvoice(raw,products,vendors);
+     const table=rhc||window.readSupplierTable?.(raw,products,vendors);
      const x=table ? {...table,date:basic.date,number:table.number||basic.number,vendor:table.vendor||basic.vendor} : basic;
      const printed=/SHIPPED|UNIT PRICE|EXTENDED|INVOICE[- ]CHARGE/i.test(raw);
-     if(penImage&&!x.items.length&&resetPen&&!printed){
+     if(!handwriting&&!x.items.length&&resetPen&&!printed&&!rhc&&!x.blocked){
+       el('retry').hidden=false;el('edit').open=true;
+       el('retry').onclick=()=>{if(active()&&confirm('Run the slower handwriting reader? This replaces any manual edits.'))scan(file,true)};
+     }
+     if(handwriting&&penImage&&!x.items.length&&resetPen&&!printed&&!rhc&&!x.blocked){
        const suggestions=await resetPen.start();
        if(ticket!==seq||!allowed())return;
        uncertain=true;
@@ -365,7 +372,7 @@
  }
  el('connect').onclick=async()=>{try{await invoiceDrive.connect();el('connect').textContent='Drive connected';say('Purchase Invoices connected.')}catch(e){say(e.message)}update()};
  el('clear').onclick=clear;el('add').onclick=()=>{line();update()};
- el('photo').onclick=()=>el('camera').click();el('choose').onclick=()=>el('file').click();
+ el('photo').onclick=()=>el('camera').click();el('choose').onclick=()=>{el('file').click();window.readInvoicePDF?.warm?.()};
  for(const k of ['camera','file'])el(k).onchange=e=>scan(e.target.files[0]);
  el('review').oninput=update;
  el('post').onclick=async()=>{

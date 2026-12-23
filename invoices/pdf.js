@@ -87,5 +87,6 @@
      throw e;
    }finally{await close();if(active())register(null)}
  }
+ read.warm=()=>load().catch(()=>{});
  if(typeof module!=='undefined')module.exports={read,lines};else root.readInvoicePDF=read;
 })(globalThis);
