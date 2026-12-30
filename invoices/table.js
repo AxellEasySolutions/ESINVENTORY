@@ -29,7 +29,7 @@ function table(raw,products,vendors){
    const clean=row.replace(/^(\d+) X\s*(\d+) /,'$1 $2 ').replace(/(\d{6})(\d{8})\b/g,'$1 $2').replace(/\b(\d+)(EA|PC)\b/g,'$1 $2').replace(/([0-9])\s*[/\\]\s*([A-Z]{1,4})(?=\d+\.)/g,'$1/$2 ').replace(/([0-9])\s*\.\s*(\d\d)/g,'$1.$2').replace(/[$]/g,'');
    const fee=clean.match(/\bFUELSURCHG\b.*\s([\d,]+\.\d\d)\s*[TX*]*$/);
    if(fee){fees+=money(fee[1]);continue}
-   const m=clean.match(/^([0-9IL]{1,5})\s+([0-9IL]{1,5})\s+[A-Z]{1,4}\s+[0-9OIL]{4,7}\s+(\d{6,12})\s+(.+?)\s+(\d{1,5})\s*[/\\]\s*[A-Z]{1,5}\s+([\d,]*\.\d{2,4})\s+(?:\d+(?:\.\d+)?\s+)?([\d,]*\.\d{2})\s*[TX*]*$/);
+   const m=clean.match(/^([0-9IL]{1,5})\s+([0-9IL]{1,5})\s+[A-Z]{1,4}\s+[A-Z0-9-]{1,12}\s+(\d{6,12})\s+(.+?)\s+(\d{1,5})\s*[/\\]\s*[A-Z]{1,5}\s+([\d,]*\.\d{2,4})\s+(?:\d+(?:\.\d+)?\s+)?([\d,]*\.\d{2})\s*[TX*]*$/);
    if(!m)continue;
    const [,ordered,shipped,sku,desc,extended,price,amount]=m;
    const qty=Number(shipped.replace(/[IL]/g,'1')),charge=money(amount),cost=Math.round(Number(price.replace(/,/g,""))*10000);
