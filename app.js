@@ -209,6 +209,7 @@ function cerrarSesion() {
   localStorage.removeItem('sesion_usuario');
   usuarioActual = null;
   inventoryAccess = null;
+  materialCategories.clear();
   management.clear();
   toolAssets.clear();
   inventoryReports.clear();
@@ -563,6 +564,7 @@ async function cargarDatos() {
 // 3. DASHBOARD Y KPIs (PROTEGIDO)
 // ==========================================
 function renderizarDashboard(productos, movimientos, obras, salidasRecientes) {
+  syncMaterialCatalog(productos);
   const elMat = document.getElementById('kpi-materiales');
   if (elMat) elMat.innerText = productos.length;
 
@@ -720,8 +722,7 @@ function toggleNewCategory() {
   input.required = adding;
 }
 
-function fillMaterialCategories(current = '') {
-  const select = document.getElementById('prod-categoria');
+function fillMaterialCategories(current = '', select = document.getElementById('prod-categoria'), adding = false) {
   const choices = new Map(materialCategories);
   if (cleanCategory(current)) choices.set(categoryKey(current), current);
   const add = select.querySelector('[data-create]');
@@ -731,15 +732,38 @@ function fillMaterialCategories(current = '') {
     select.append(option);
     if (name === current) option.selected = true;
   }
-  toggleNewCategory();
+  if (adding) add.selected = true;
+  if (select.id === 'prod-categoria') toggleNewCategory();
 }
 
-function renderizarTablaInventario(productos) {
+function syncMaterialCatalog(productos) {
+  window.materialReview?.setCatalog(productos);
+  updateMaterialCategories(productos);
+}
+
+function updateMaterialCategories(productos) {
   materialCategories.clear();
   for (const product of productos || []) {
     const name = cleanCategory(product.categoria);
     if (name) materialCategories.set(categoryKey(name), name);
   }
+  for (const select of document.querySelectorAll('#modal-product.open #prod-categoria, #mr-panel[open] select[data-category]')) {
+    const adding = select.selectedOptions[0]?.hasAttribute('data-create');
+    fillMaterialCategories(adding ? '' : select.value, select, adding);
+  }
+}
+
+async function ensureMaterialCategories() {
+  if (materialCategories.size) return;
+  const owner = usuarioActual;
+  const {data,error} = await _supabase.from('productos').select('categoria');
+  if (owner !== usuarioActual || materialCategories.size) return;
+  if (error) return console.error('Unable to load categories:', error.message);
+  updateMaterialCategories(data);
+}
+
+function renderizarTablaInventario(productos) {
+  syncMaterialCatalog(productos);
   window.esAssistant?.snapshot('products',productos);
   const tbody = document.getElementById('inventory-table-body');
   if (!tbody) return;
@@ -834,7 +858,7 @@ function replaceInventoryOptions(select, options) {
 }
 
 function poblarSelectProductos(productos) {
-  window.materialReview?.setCatalog(productos);
+  syncMaterialCatalog(productos);
   window.esAssistant?.snapshot('products',productos);
   const selectMov = document.getElementById('mov-producto');
   const selectCompra = document.getElementById('compra-producto');
@@ -2818,6 +2842,7 @@ function openModal(currentCategory = '') {
   if (!canAccess('inventario')) return;
   fillMaterialCategories(currentCategory);
   document.getElementById('modal-product').classList.add('open');
+  ensureMaterialCategories();
 }
 function closeModal() { 
   document.getElementById('modal-product').classList.remove('open'); 
