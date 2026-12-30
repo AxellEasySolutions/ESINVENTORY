@@ -50,7 +50,7 @@ window.materialReview = (() => {
     return catalog.map((p,i)=>{
       const words=normalize(p.nombre+' '+p.sku);
       const lexical=terms.reduce((n,t)=>n+Math.max(0,...words.map(w=>similarity(t,w))),0)/Math.max(1,terms.length);
-      const exact=[p.nombre,p.sku].some(x=>x.trim().toLowerCase()===name.trim().toLowerCase());
+      const exact=[p.nombre,p.sku].some(x=>String(x??'').trim().toLowerCase()===name.trim().toLowerCase());
       const score=exact?2:lexical+(scores?Math.max(0,scores[i]-.75)*3:0);
       return {p,score};
     }).sort((a,b)=>b.score-a.score);
@@ -156,7 +156,25 @@ window.materialReview = (() => {
   const rpc=(action,item=null,data={})=>_supabase.rpc('material_review',{
     p_email:usuarioActual.email,p_password:usuarioActual.password,p_action:action,p_item:item,p_input:data
   });
+  const skuFields=new Map();
+  function fillSkus(select,name){
+    const previous=select.value;
+    const options=rank(name).map(({p})=>new Option((p.sku||'—')+' · '+(p.nombre||'—'),p.id));
+    const prompt=options.length?'Select an existing SKU · closest matches first':'No materials loaded · Refresh to retry';
+    select.replaceChildren(new Option(prompt,''),...options);
+    if(previous && options.some(option=>option.value===previous)) select.value=previous;
+    select.disabled=!options.length;
+  }
+  function setCatalog(products){
+    const changed=products.length!==catalog.length || products.some((p,i)=>
+      p.id!==catalog[i].id || p.nombre!==catalog[i].nombre || p.sku!==catalog[i].sku);
+    catalog=products;
+    if(changed && panel.open){
+      for(const [select,name] of skuFields) fillSkus(select,name);
+    }
+  }
   function render(){
+    skuFields.clear();
     const list=$('mr-list');list.replaceChildren();
     if(!rows.length) el(list,'p','No materials awaiting review.');
     for(const row of rows){
@@ -165,8 +183,8 @@ window.materialReview = (() => {
       el(card,'p',[row.order,row.site,row.by,'Qty '+row.qty].join(' · '));
       const select=el(card,'select','');
       select.setAttribute('aria-label','Existing product');
-      select.add(new Option('Select an existing SKU · closest matches first',''));
-      for(const {p} of rank(row.name)) select.add(new Option(p.sku+' · '+p.nombre,p.id));
+      skuFields.set(select,row.name);
+      fillSkus(select,row.name);
       const actions=el(card,'div','');actions.className='mr-row';
       button(actions,'Link SKU',()=>select.value?decide('link',row,{product:select.value},select.selectedOptions[0].text):select.focus());
       button(actions,'Reject catalog entry',()=>decide('reject',row,{},row.name));
@@ -225,30 +243,52 @@ window.materialReview = (() => {
     }
   }
   async function refresh(draw=false){
-    if(!canAccess('management')||busy) return;
+    if(!canAccess('management')||busy||(!draw && panel.open)) return;
     const token=++epoch;
-    const {data,error}=await rpc('list');
+    // The dashboard may still be loading when a reviewer opens the queue.
+    const [{data,error},products]=await Promise.all([
+      rpc('list'),
+      draw ? _supabase.from('productos').select('id,sku,nombre,categoria,stock_actual') : null
+    ]);
     if(token!==epoch||!canAccess('management')) return;
     badge.textContent=error?'Review unavailable':'Material Review · '+data.length;
     badge.dataset.alert=error||data.length?'yes':'no';
-    if(error){$('mr-status').textContent='Could not retrieve materials. Please refresh.';return;}
+    if(error){if(draw) $('mr-list').replaceChildren();$('mr-status').textContent='Could not retrieve materials. Please refresh.';return;}
     rows=data;
-    if(draw) render();
+    if(draw){
+      skuFields.clear();
+      if(products.error){
+        $('mr-status').textContent=catalog.length?'Catalog refresh failed. Showing the last loaded materials.':'Could not load SKUs. Click Refresh to retry.';
+      }else{
+        setCatalog(products.data);
+        updateMaterialCategories(catalog);
+      }
+      render();
+    }
   }
   function access(){
     ++epoch;
     badge.hidden=!canAccess('management');
     if(badge.hidden){
-      panel.close();rows=[];$('mr-list').replaceChildren();$('mr-status').textContent='';
+      panel.close();skuFields.clear();rows=[];$('mr-list').replaceChildren();$('mr-status').textContent='';
       if(!usuarioActual||!canAccess('etiquetas')){
         ++seq;clearTimeout(timer);failed=false;
         catalog=[];worker?.terminate();worker=null;input.value='';hints.replaceChildren();
       }
     }else{badge.textContent='Material Review';refresh();}
   }
-  badge.onclick=()=>{panel.showModal();ensureMaterialCategories();$('mr-status').textContent='';render();refresh(true);};
+  function openQueue(){
+    if(busy || !canAccess('management')) return;
+    if(!panel.open) panel.showModal();
+    skuFields.clear();
+    $('mr-list').replaceChildren();
+    $('mr-status').textContent='';
+    el($('mr-list'),'p','Loading materials…');
+    refresh(true);
+  }
+  badge.onclick=openQueue;
   $('mr-close').onclick=()=>panel.close();
-  $('mr-refresh').onclick=()=>refresh(true);
+  $('mr-refresh').onclick=openQueue;
   setInterval(()=>{if(!document.hidden&&!panel.open)refresh();},45000);
-  return {suggest,access,refresh,setCatalog(products){catalog=products;}};
+  return {suggest,access,refresh,setCatalog};
 })();
