@@ -6,7 +6,7 @@
  '<style>#invoice-tools [hidden]{display:none!important}#invoice-tools summary{cursor:pointer;color:#155646;font-weight:600}#iv-result{max-width:880px}#iv-result>div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #dae5e5;padding:10px 0;overflow-wrap:anywhere}#iv-result span{flex:1}#iv-result b{text-align:right}#iv-result>div:last-child{font-size:18px;color:#155646}#iv-review details{margin-top:12px}#iv-review img{margin-top:10px}</style>'+
  '<section id="invoice-tools"><div class="bar"><strong>Invoice scanner</strong><button id="iv-photo" class="primary">Take Photo</button><button id="iv-choose">Choose Document</button><button id="iv-clear" hidden>Clear</button><button id="iv-connect" disabled>Connect Drive</button></div>'+
  '<input hidden type="file" accept="image/*" capture="environment" id="iv-camera"><input hidden type="file" accept="application/pdf,.pdf,image/*" id="iv-file">'+
- '<small>PDF or image · One invoice per file · Up to 20 MB. '+(preview?'Preview only. Drive setup pending. You can save confirmed matches without changing stock.':'Review before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
+ '<small>Local review · PDF or image · One invoice per file · Up to 20 MB. '+(preview?'Preview only. Drive setup pending. You can save confirmed matches without changing stock.':'Review before confirming. The original goes to Google Drive.')+'</small><div id="iv-status" role="status"></div>'+
  '<div hidden id="iv-review"><div id="iv-result"></div><div id="iv-sum"></div><div id="iv-notice" role="status"></div><div class="bar" style="margin:14px 0"><button class="primary" type="button" id="iv-post" disabled aria-describedby="iv-reason">Save Purchase</button><small id="iv-reason" role="status"></small></div><div class="bar"><button hidden id="iv-learn">Save confirmed matches</button><button hidden id="iv-enhance">Improve suggestions · 118 MB once</button><small id="iv-progress"></small></div><details id="iv-edit"><summary>Edit details</summary><div class="fields" id="iv-header"></div><div id="iv-lines"></div>'+
  '<button type="button" hidden id="iv-retry">Try handwriting recognition (slower)</button><button id="iv-add">+ Add missing item</button><div id="iv-warning"></div></details><details id="iv-original"><summary>View photo</summary><img alt="Invoice preview"></details><a hidden id="iv-pdf" target="_blank" rel="noopener noreferrer">View PDF ↗</a></div></section>';
  form.parentElement.before(panel);
@@ -47,7 +47,40 @@
    });
    return workerLib;
  }
- async function recognize(file,ticket,page){
+ // Compare independent local reads. A longer list alone cannot outrank reconciled totals.
+ function inspect(text){
+   const basic=readPurchaseInvoice(text,[],[]);
+   const r=window.readRhcInvoice?.(text)||window.readSupplierTable?.(text,[],[])||basic;
+   const number=r.number||basic.number,date=r.date||basic.date;
+   const sum=r.items.reduce((s,i)=>s+Math.round(i.qty*Math.round(i.unit*10000)/100),0);
+   const balanced=!!r.items.length&&sum>0&&r.items.every(i=>Number.isSafeInteger(i.qty)&&i.qty>0&&i.unit>=0)
+     &&Number.isSafeInteger(r.tax)&&r.tax>=0&&r.total===sum+r.tax&&(r.subtotal==null||r.subtotal===sum)
+     &&!r.warnings.some(w=>!w.startsWith('Choose a catalog'));
+   const complete=balanced&&!!number&&!!date;
+   const rank=(complete?4000:balanced?2000:0)+Math.min(200,r.items.length)*5+
+     Number(!!number)+Number(!!date)+Number(r.tax!=null)+Number(r.total!=null);
+   return {r,number,date,complete,balanced,rank,text};
+ }
+ function better(first,next){
+   if(first.r.blocked)return first;
+   if(next.r.blocked)return next;
+   if(first.number&&next.number&&first.number!==next.number)return first;
+   if(first.r.total!=null&&next.r.total!==first.r.total)return first;
+   if(first.r.subtotal!=null&&next.balanced&&first.r.subtotal!==next.r.total-next.r.tax)return first;
+   if(first.r.items.length&&next.r.items.length<first.r.items.length)return first;
+   return next.rank>first.rank?next:first;
+ }
+ function localRead(text){
+   const first=inspect(text);
+   if(first.complete||first.r.blocked)return first;
+   // Correct OCR lookalikes only in decimal tokens, never in descriptions or identifiers.
+   const fixed=text.replace(/(^|[\s|$])([0-9OIl]{1,8}\.[0-9OIl]{2,4})(?=[\s|]|$)/gm,
+     (all,p,n)=>/\d/.test(n)?p+n.replace(/O/g,'0').replace(/[Il]/g,'1'):all);
+   if(fixed===text)return first;
+   const candidate=inspect(fixed);
+   return candidate.balanced?better(first,candidate):first;
+ }
+ async function recognize(file,ticket,page,onChange){
    await ocrLib();
    if(ticket!==seq)return '';
    const image=page||panel.querySelector('img');if(!page)await image.decode();
@@ -86,15 +119,16 @@
      corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int'});
    if(ticket!==seq){w.terminate();return ''}
    reader=w;busyReader=true;
+   let best;
    try{
      await w.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'0'});
      const raw=(await w.recognize(canvas)).data.text;
-     const rate=text=>{
-       const r=window.readRhcInvoice?.(text)||window.readSupplierTable?.(text,[],[])||readPurchaseInvoice(text,[],[]);
-       return r?(r.total&&r.items.length&&r.tax!=null&&r.items.reduce((v,x)=>v+Math.round(x.qty*x.unit*100),0)+r.tax===r.total?1000:0)+r.items.length*10+Number(!!r.number):0;
-     };
-     if(ticket!==seq||window.readRhcInvoice?.(raw)?.items.length||window.readSupplierTable?.(raw,[],[])?.blocked||rate(raw)>=1000||(!hasGrid&&!/SHIPPED|UNIT PRICE|EXTENDED/i.test(raw)))return raw;
-     say('Checking the invoice table with a second contrast setting…');
+     best=localRead(raw);
+     if(best.text!==raw)onChange();
+     if(ticket!==seq||best.complete||best.r.blocked)return best.text;
+     say('Checking quantities and totals locally with a second reading…');
+     const grid=hasGrid||/SHIPPED|UNIT PRICE|EXTENDED/i.test(raw);
+     if(!grid)await w.setParameters({tessedit_pageseg_mode:'4',preserve_interword_spaces:'1'});
      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
      for(let i=0;i<pixels.data.length;i+=4){
        const v=255-(255-pixels.data[i])*1.55;
@@ -102,8 +136,8 @@
      }
      ctx.putImageData(pixels,0,0);
      const retry=(await w.recognize(canvas)).data.text;
-     let best=rate(retry)>rate(raw)?retry:raw;
-     if(ticket===seq&&rate(best)<1000&&bands.length){
+     best=better(best,localRead(retry));
+     if(ticket===seq&&grid&&!best.complete&&!best.r.blocked&&bands.length){
        const pieces=[];
        for(const [y,end] of bands){
          if(ticket!==seq)return '';
@@ -111,16 +145,21 @@
          pieces.push((await w.recognize(canvas,{rectangle:{left:0,top:y,width:canvas.width,height:end-y}})).data.text);
        }
        const split=pieces.join('\n');
-       if(rate(split)>rate(best))best=split;
+       best=better(best,localRead(split));
      }
-     if(ticket===seq&&rate(best)<1000){
+     if(ticket===seq&&grid&&!best.complete&&!best.r.blocked){
        await w.setParameters({tessedit_pageseg_mode:'4',preserve_interword_spaces:'1'});
        const columns=(await w.recognize(canvas)).data.text;
-       if(rate(columns)>rate(best))best=columns;
+       best=better(best,localRead(columns));
      }
-     return best;
+     if(best.text!==raw)onChange();
+     return best.text;
    }
-   catch(e){if(reader===w)release();else w.terminate();throw e}
+   catch(e){
+     if(reader===w)release();
+     if(best&&!/Different invoice numbers/.test(e.message))return best.text;
+     throw e;
+   }
    finally{
      if(reader===w){busyReader=false;idle=setTimeout(release,90000)}
      else w.terminate();
@@ -262,7 +301,7 @@
    const missing=[!doc.vendor&&!store&&'store',!doc.number&&'invoice number',(!doc.items.length||doc.items.some(i=>!(i.qty>0&&i.unit>=0)))&&'materials and prices',!Number.isFinite(doc.tax)&&'tax',!Number.isFinite(doc.total)&&'total'].filter(Boolean);
    el('sum').textContent=missing.length?'Check '+missing.join(', ')+'.':!balanced?'Amounts do not match. Check the invoice.':uncertain?'Totals match. Check the suggested values.':'Subtotal + tax matches the total.';
    if(source.blocked)el('sum').textContent='Review only';
-   if((!preview&&!ok)||doc.items.some(i=>!i.id))el('edit').open=true;
+   if((!preview&&!ok)||!balanced||doc.items.some(i=>!i.id))el('edit').open=true;
    const connected=!preview&&invoiceDrive.connected();
    el('post').disabled=inFlight||!ok||!connected||!allowed();
    el('reason').textContent=inFlight?'Saving purchase…':
@@ -286,17 +325,18 @@
    if(!pdf)panel.querySelector('img').src=url;
    let penImage=!pdf;
    const active=()=>ticket===seq&&allowed();
-   function score(text){
-     const rhc=window.readRhcInvoice?.(text);
-     if(rhc?.items.length||rhc?.blocked)return 2000;
-     const x=window.readSupplierTable?.(text,[],[])||readPurchaseInvoice(text,[],[]);
-     return x.blocked?1000:x.items.length*8+Number(!!x.number)+Number(x.tax!=null)+Number(x.total!=null);
-   }
+   let reviewed=false;
    const readPDF=()=>readInvoicePDF(file,{active,progress:say,register:fn=>stopPDF=fn,
-     choose:(text,scan)=>scan===undefined?score(text)>=8:score(scan)>score(text)||!text.trim()?scan:text,
+     choose:(text,scan,multi)=>{
+       const first=localRead(text);
+       if(scan===undefined)return first.complete||!!first.r.blocked||(multi&&first.r.items.length>0);
+       const selected=better(first,localRead(scan));
+       reviewed ||= selected.text!==text&&!!text.trim();
+       return selected.text;
+     },
      ocr:async(canvas,single)=>{
-       const text=await recognize(file,ticket,canvas);
-       if(handwriting&&active()&&single&&score(text)<8){
+       const text=await recognize(file,ticket,canvas,()=>reviewed=true);
+       if(handwriting&&active()&&single&&!inspect(text).r.items.length){
          const img=panel.querySelector('img');img.src=canvas.toDataURL('image/png');await img.decode();penImage=true;
        }
        return text;
@@ -304,23 +344,26 @@
    });
    el('clear').hidden=false;say('Reading invoice…');
    const readPhoto=async()=>{
-     try{return await recognize(file,ticket)}
+     try{return await recognize(file,ticket,null,()=>reviewed=true)}
      catch(error){
-       if(ticket!==seq)throw error;
+       if(ticket!==seq||/Different invoice numbers/.test(error.message))throw error;
        await panel.querySelector('img').decode();
        return '';
      }
    };
    try{
-     const [raw,stock,vendors,hash]=await Promise.all([pdf?readPDF():readPhoto(),_supabase.from('productos').select('id,sku,nombre').order('nombre'),directoryOptions('proveedores'),file.arrayBuffer().then(b=>crypto.subtle.digest('SHA-256',b))]);
+     const [initial,stock,vendors,hash]=await Promise.all([pdf?readPDF():readPhoto(),_supabase.from('productos').select('id,sku,nombre').order('nombre'),directoryOptions('proveedores'),file.arrayBuffer().then(b=>crypto.subtle.digest('SHA-256',b))]);
      if(ticket!==seq||!allowed())return;
      if(stock.error)throw stock.error;
      digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+     const raw=localRead(initial).text;
+     reviewed ||= raw!==initial;
      products=stock.data;suppliers=vendors;
      const rhc=window.readRhcInvoice?.(raw,vendors);
      const basic=rhc||readPurchaseInvoice(raw,products,vendors);
      const table=rhc||window.readSupplierTable?.(raw,products,vendors);
      const x=table ? {...table,date:basic.date,number:table.number||basic.number,vendor:table.vendor||basic.vendor} : basic;
+     if(reviewed&&!x.blocked)x.warnings.push('Local review revised the reading. Verify the original before saving.');
      const printed=/SHIPPED|UNIT PRICE|EXTENDED|INVOICE[- ]CHARGE/i.test(raw);
      if(!handwriting&&!x.items.length&&resetPen&&!printed&&!rhc&&!x.blocked){
        el('retry').hidden=false;el('edit').open=true;
