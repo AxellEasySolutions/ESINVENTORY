@@ -173,16 +173,38 @@ window.materialReview = (() => {
       const details=el(card,'details','');details.style.marginTop='12px';
       el(details,'summary','Create new product');
       const fields={};
-      for(const [key,label,value,max] of [['name','Product name',row.name,160],['category','Category','',60],['unit','Unit (pcs, box, roll…)','',20]]){
+      function textField(label,max,value=''){
         const field=el(el(details,'label',label),'input','');
-        field.value=value;field.maxLength=max;field.required=true;fields[key]=field;
+        field.value=value;field.maxLength=max;field.required=true;
+        return field;
       }
+      fields.name=textField('Product name',160,row.name);
+      const category=el(el(details,'label','Category'),'select','');
+      category.required=true;
+      category.dataset.category='';
+      const add=new Option('+ Add new category','new');
+      add.dataset.create='';
+      category.add(add);
+      fillMaterialCategories('',category);
+      const custom=textField('New category name',60);
+      custom.pattern='.*\\S.*';
+      custom.parentElement.hidden=true;
+      custom.disabled=true;
+      fields.category=category;
+      category.onchange=()=>{
+        const adding=category.selectedOptions[0]===add;
+        custom.parentElement.hidden=custom.disabled=!adding;
+        fields.category=adding?custom:category;
+        if(adding) custom.focus();
+      };
+      fields.unit=textField('Unit (pcs, box, roll…)',20);
       button(details,'Approve · Generate SKU with zero stock',()=>{
         const data={};
         for(const [k,f] of Object.entries(fields)){
           if(!f.reportValidity()) return;
           data[k]=f.value.trim();
         }
+        data.category=materialCategories.get(categoryKey(data.category))||cleanCategory(data.category);
         decide('create',row,data,data.name);
       }).className='primary';
     }
@@ -224,7 +246,7 @@ window.materialReview = (() => {
       }
     }else{badge.textContent='Material Review';refresh();}
   }
-  badge.onclick=()=>{panel.showModal();$('mr-status').textContent='';render();refresh(true);};
+  badge.onclick=()=>{panel.showModal();ensureMaterialCategories();$('mr-status').textContent='';render();refresh(true);};
   $('mr-close').onclick=()=>panel.close();
   $('mr-refresh').onclick=()=>refresh(true);
   setInterval(()=>{if(!document.hidden&&!panel.open)refresh();},45000);
