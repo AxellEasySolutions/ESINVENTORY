@@ -48,7 +48,7 @@
        let text='';
        try{text=lines((await page.getTextContent()).items,view,pdf.Util)}catch{}
        if(!active())return '';
-       if(!choose(text)){
+       if(!choose(text,undefined,doc.numPages>1)){
          // Keep a full-page scan at its native resolution. The OCR stage handles enlargement.
          let scale=3;
          if(!text.trim()){
@@ -71,7 +71,12 @@
          try{
            await page.render({canvas,canvasContext:canvas.getContext('2d'),viewport}).promise;
            if(!active())return '';
-           const scan=await ocr(canvas,doc.numPages===1);
+           let scan;
+           try{scan=await ocr(canvas,doc.numPages===1)}
+           catch(error){
+             if(!text.trim()||/Different invoice numbers/.test(error.message))throw error;
+             scan=text;
+           }
            if(!active())return '';
            text=choose(text,scan);
          }finally{canvas.width=canvas.height=1}
