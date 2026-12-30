@@ -148,6 +148,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   document.getElementById('login-form').addEventListener('submit', iniciarSesion);
+  document.getElementById('prod-categoria').addEventListener('change', () => {
+    toggleNewCategory();
+    const input = document.getElementById('prod-new-category');
+    if (!input.disabled) input.focus();
+  });
   document.getElementById('product-form').addEventListener('submit', guardarProducto);
   document.getElementById('movement-form').addEventListener('submit', registrarMovimiento);
   
@@ -703,7 +708,38 @@ function renderizarDashboard(productos, movimientos, obras, salidasRecientes) {
 // ==========================================
 // 4. MÓDULO MATERIALES / PRODUCTOS (EDICIÓN)
 // ==========================================
+const materialCategories = new Map();
+const cleanCategory = value => (value ?? '').trim().replace(/\s+/g, ' ');
+const categoryKey = value => cleanCategory(value).toLowerCase();
+
+function toggleNewCategory() {
+  const select = document.getElementById('prod-categoria');
+  const input = document.getElementById('prod-new-category');
+  const adding = select.selectedOptions[0]?.hasAttribute('data-create') === true;
+  input.hidden = input.disabled = !adding;
+  input.required = adding;
+}
+
+function fillMaterialCategories(current = '') {
+  const select = document.getElementById('prod-categoria');
+  const choices = new Map(materialCategories);
+  if (cleanCategory(current)) choices.set(categoryKey(current), current);
+  const add = select.querySelector('[data-create]');
+  select.replaceChildren(new Option('Select category', ''), add);
+  for (const name of [...choices.values()].sort((a,b) => a.localeCompare(b, 'en'))) {
+    const option = new Option(name, name);
+    select.append(option);
+    if (name === current) option.selected = true;
+  }
+  toggleNewCategory();
+}
+
 function renderizarTablaInventario(productos) {
+  materialCategories.clear();
+  for (const product of productos || []) {
+    const name = cleanCategory(product.categoria);
+    if (name) materialCategories.set(categoryKey(name), name);
+  }
   window.esAssistant?.snapshot('products',productos);
   const tbody = document.getElementById('inventory-table-body');
   if (!tbody) return;
@@ -735,21 +771,25 @@ async function prepararEdicionProducto(id) {
   productoEditandoId = id;
   document.getElementById('prod-sku').value = p.sku;
   document.getElementById('prod-nombre').value = p.nombre;
-  document.getElementById('prod-categoria').value = p.categoria;
   document.getElementById('prod-stock').value = p.stock_actual;
   document.getElementById('prod-min').value = p.stock_minimo;
   document.getElementById('prod-costo').value = p.costo_unitario;
 
-  openModal();
+  openModal(p.categoria);
 }
 
 async function guardarProducto(e) {
   e.preventDefault();
   if (!canAccess('inventario')) return;
+  const input = document.getElementById('prod-new-category');
+  const category = input.disabled
+    ? document.getElementById('prod-categoria').value
+    : materialCategories.get(categoryKey(input.value)) || cleanCategory(input.value);
+  if (!cleanCategory(category)) return;
   const prodData = {
     sku: document.getElementById('prod-sku').value,
     nombre: document.getElementById('prod-nombre').value,
-    categoria: document.getElementById('prod-categoria').value,
+    categoria: category,
     stock_actual: Number(document.getElementById('prod-stock').value),
     stock_minimo: Number(document.getElementById('prod-min').value),
     costo_unitario: Number(document.getElementById('prod-costo').value),
@@ -765,6 +805,7 @@ async function guardarProducto(e) {
 
   if (res.error) alert('Unable to save product: ' + res.error.message);
   else {
+    materialCategories.set(categoryKey(category), cleanCategory(category));
     productoEditandoId = null;
     closeModal();
     document.getElementById('product-form').reset();
@@ -2773,7 +2814,11 @@ function switchTab(tabId) {
   document.querySelector(`.nav-btn[data-access="${tabId}"]`)?.classList.add('active');
 }
 
-function openModal() { if (!canAccess('inventario')) return; document.getElementById('modal-product').classList.add('open'); }
+function openModal(currentCategory = '') {
+  if (!canAccess('inventario')) return;
+  fillMaterialCategories(currentCategory);
+  document.getElementById('modal-product').classList.add('open');
+}
 function closeModal() { 
   document.getElementById('modal-product').classList.remove('open'); 
   productoEditandoId = null;
